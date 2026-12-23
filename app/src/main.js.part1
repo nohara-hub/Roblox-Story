@@ -1,0 +1,764 @@
+import './style.css'
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import JSZip from 'jszip'
+import { Muxer, StreamTarget } from 'mp4-muxer'
+import { APP_NAME, APP_TAGLINE } from './config.js'
+
+globalThis.FK_PIXEL_FACES = true
+document.title = APP_NAME + ' — ' + APP_TAGLINE
+const { setThree } = await import('./lib/blocky/core.js')
+setThree(THREE)
+const { Classic, HAIR_STYLES, CLASSIC_FACES, WEARABLES, WEAR, BODIES, BODY_SHAPES } = await import('./lib/blocky/classic.js')
+const { cast, CAST } = await import('./lib/blocky/cast.js')
+const { building, BUILDINGS } = await import('./lib/blocky/building.js')
+const { indoor, ROOM_KINDS, roomKinds } = await import('./lib/blocky/places.js')
+const { prop, PROP_NAMES } = await import('./lib/blocky/props.js')
+const { EMOTES, EMOTE_NAMES, playEmote } = await import('./lib/blocky/act.js')
+const { GESTURE_NAMES, LOOP_NAMES } = await import('./lib/blocky/anim.js').catch(() => ({ GESTURE_NAMES: [], LOOP_NAMES: [] }))
+// top/pants kinds: classic.js ke andar ke saare kind (code scan se liye, 2026-12-23)
+const TOP_KINDS = ['tee','hoodie','zip','jacket','denim','plaid','suit','school','sweater','vest','furvest','uniform','letter','stripes','muscle','tank','blouse','labcoat','chef','scrubs','pilot','overalls','tracksuit','graphic','fairisle','argyle','armor','onesie','spacesuit']
+const PANTS_KINDS = ['jeans','plain','shorts','skirt','stripe','cargo','ripped','track']
+let KIT_INDEX = {}
+fetch('kits/index.json').then(r => r.json()).then(j => KIT_INDEX = j).catch(() => {})
+
+const $ = s => document.querySelector(s)
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e }
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const uid = p => p + Math.random().toString(36).slice(2, 8)
+let toastTimer
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', ms) }
+
+// ---------- IndexedDB (projects, settings+key SIRF yahin, audio cache) ----------
+const idb = {
+  db: null,
+  open() { return new Promise((ok, no) => { const r = indexedDB.open('blocky-story', 1); r.onupgradeneeded = () => { for (const s of ['projects', 'settings', 'audio']) r.result.createObjectStore(s) }; r.onsuccess = () => { idb.db = r.result; ok() }; r.onerror = () => no(r.error) }) },
+  tx(store, mode, fn) { return new Promise((ok, no) => { const t = idb.db.transaction(store, mode), req = fn(t.objectStore(store)); req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error) }) },
+  get: (s, k) => idb.tx(s, 'readonly', o => o.get(k)),
+  put: (s, k, v) => idb.tx(s, 'readwrite', o => o.put(v, k)),
+  del: (s, k) => idb.tx(s, 'readwrite', o => o.delete(k)),
+  all(s) { return new Promise((ok, no) => { const out = [], req = idb.db.transaction(s).objectStore(s).openCursor(); req.onsuccess = () => { const c = req.result; if (c) { out.push({ key: c.key, value: c.value }); c.continue() } else ok(out) }; req.onerror = () => no(req.error) }) }
+}
+await idb.open().catch(() => {})
+let settings = Object.assign({ apiKey: '', storyModel: 'gemini-3.8-flash', ttsModel: 'gemini-3.8-flash-tts', voice: 'Kore', quality: 'low', captions: true, aspect: '9:16', res: '720' }, await idb.get('settings', 'main').catch(() => null) || {})
+const saveSettings = () => idb.put('settings', 'main', settings).catch(() => {})
+
+// ---------- Project model ----------
+let counter = { C: 0, H: 0, O: 0, P: 0 }
+const nextCode = p => p + String(++counter[p]).padStart(2, '0')
+function syncCounters(p) { counter = { C: 0, H: 0, O: 0, P: 0 }; for (const c of p.characters) counter.C = Math.max(counter.C, +c.code.slice(1) || 0); for (const h of p.houses) counter.H = Math.max(counter.H, +h.code.slice(1) || 0); for (const o of p.objects) counter.O = Math.max(counter.O, +o.code.slice(1) || 0); for (const x of p.places || []) counter.P = Math.max(counter.P, +x.code.slice(1) || 0) }
+const charDef = (preset, name, place, extra = {}) => ({ code: nextCode('C'), name, preset, seed: 3 + counter.C * 7, place, yaw: 0, voice: ['Puck', 'Kore', 'Charon', 'Aoede', 'Fenrir', 'Leda'][counter.C % 6], swabhav: '', look: {}, ...extra })
+const houseDef = (type, x, z, turn = 0, seed = 5) => ({ code: nextCode('H'), type, seed, x, z, turn, scale: 1 })
+const objDef = (kind, x, z, extra = {}) => ({ code: nextCode('O'), kind, x, z, turn: 0, scale: 1, ...extra })
+
+function baseProject(name) { counter = { C: 0, H: 0, O: 0, P: 0 }; return { id: uid('proj_'), name, format: 'short', houses: [], characters: [], objects: [], places: [], clips: [], music: null, summary: '', parts: [{ id: uid('part_'), title: 'Part 1', state: 'pending' }], updated: Date.now() } }
+function demoProject() {
+  const p = baseProject('⭐ Demo Kahani — Ghar Aana')
+  p.houses.push(houseDef('house', 0, 0, 0, 5))
+  p.objects.push(objDef('tree', -26, 18), objDef('tree', 28, 22), objDef('road', 0, 34), objDef('lamp', -16, 30))
+  const a = charDef('kid', 'Chotu', 'H01-OUT', { swabhav: 'khush, tez' }), b = charDef('mom', 'Mummy', 'H01-OUT', { swabhav: 'pyaar wali' })
+  p.characters.push(a, b)
+  p.clips = [
+    { id: uid('cl'), type: 'env', start: 0, dur: 22, env: 'day' },
+    { id: uid('cl'), type: 'camera', start: 0, dur: 6, mode: 'fix', pos: [12, 13, 52], look: [-4, 4, 14] },
+    { id: uid('cl'), type: 'move', start: 0.5, dur: 8, char: a.code, from: 'H01-OUT', to: 'H01-R1', speed: 6 },
+    { id: uid('cl'), type: 'move', start: 1.2, dur: 8, char: b.code, from: 'H01-OUT', to: 'H01-R1', speed: 5.4 },
+    { id: uid('cl'), type: 'camera', start: 6, dur: 8, mode: 'follow', char: a.code },
+    { id: uid('cl'), type: 'dialogue', start: 10, dur: 3.5, char: a.code, text: 'Mummy, main ghar aa gaya!', face: 'happy', bhaav: 'khushi' },
+    { id: uid('cl'), type: 'dialogue', start: 13.8, dur: 3.5, char: b.code, text: 'Aa gaya mera beta! Khana taiyaar hai.', face: 'smile', bhaav: 'pyaar' },
+    { id: uid('cl'), type: 'action', start: 17.6, dur: 2.5, char: a.code, action: 'wave' },
+    { id: uid('cl'), type: 'camera', start: 14, dur: 8, mode: 'close', char: b.code }
+  ]
+  return p
+}
+function templateProject(kind) {
+  if (kind === 'demo') return demoProject()
+  if (kind === 'shehar') return sheharProject()
+  if (READY[kind]) return readyProject(kind)
+  const p = baseProject(kind === 'mohalla' ? '🏘️ Mohalla Kahani (Long misaal)' : kind === 'school' ? '🏫 School Kahani' : kind === 'horror' ? '👻 Darawni Raat' : '🏘️ Mohalla Kahani')
+  if (kind === 'school') {
+    p.houses.push(houseDef('school', 0, 0, 0, 8)); p.objects.push(objDef('tree', -34, 26), objDef('road', 0, 40))
+    const a = charDef('kid', 'Chotu', 'H01-OUT'), b = charDef('teacher', 'Teacher', 'H01-OUT'); p.characters.push(a, b)
+    p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 25, env: 'day' }, { id: uid('cl'), type: 'camera', start: 0, dur: 20, mode: 'follow', char: a.code },
+      { id: uid('cl'), type: 'move', start: 0.5, dur: 9, char: a.code, from: 'H01-OUT', to: 'H01-R2', speed: 6 },
+      { id: uid('cl'), type: 'dialogue', start: 11, dur: 3.5, char: b.code, text: 'Chotu, class shuru ho gayi hai!', face: 'smile', bhaav: 'pyaar' }]
+  } else if (kind === 'horror') {
+    p.houses.push(houseDef('house', 0, 0, 0, 13)); p.objects.push(objDef('tree', -24, 16), objDef('tree', 26, 10), objDef('lamp', 14, 28))
+    const a = charDef('kid', 'Chotu', 'H01-OUT'), g = charDef('ghost kid', 'Bhoot', 'H01-R1'); p.characters.push(a, g)
+    p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 25, env: 'horror' }, { id: uid('cl'), type: 'camera', start: 0, dur: 20, mode: 'follow', char: a.code },
+      { id: uid('cl'), type: 'move', start: 0.5, dur: 9, char: a.code, from: 'H01-OUT', to: 'H01-R1', speed: 5 },
+      { id: uid('cl'), type: 'dialogue', start: 11, dur: 3, char: a.code, text: 'Kaun hai wahan...?', face: 'scared', bhaav: 'dar' },
+      { id: uid('cl'), type: 'action', start: 14.2, dur: 2.5, char: g.code, action: 'wave' }]
+  } else {
+    p.format = 'long'; p.parts = [1,2,3].map(i => ({ id: uid('part_'), title: 'Part ' + i, state: i === 1 ? 'bana' : 'pending' })); p.houses.push(houseDef('house', -30, -6, 0, 5), houseDef('house', 30, -6, 0, 9), houseDef('store', 0, -34, 0, 4))
+    p.objects.push(objDef('road', 0, 24), objDef('tree', -12, 12), objDef('tree', 14, 14), objDef('lamp', -20, 20), objDef('lamp', 20, 20))
+    const a = charDef('kid', 'Chotu', 'H01-OUT'), b = charDef('brother', 'Bhaiya', 'H02-OUT'); p.characters.push(a, b)
+    p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 25, env: 'day' }, { id: uid('cl'), type: 'camera', start: 0, dur: 20, mode: 'wide', char: a.code },
+      { id: uid('cl'), type: 'move', start: 0.5, dur: 8, char: a.code, from: 'H01-OUT', to: 'H02-OUT', speed: 6 },
+      { id: uid('cl'), type: 'dialogue', start: 10, dur: 3.5, char: a.code, text: 'Bhaiya, khelenge?', face: 'happy', bhaav: 'khushi' }]
+  }
+  return p
+}
+const READY = {
+  ghar2: { name: '🏡 Dusra Ghar — Padosi', houses: [['house', 0, 0, 21]], objects: [['tree', -28, 16], ['road', 0, 34], ['lamp', 18, 28]], chars: [['dad', 'Papa', 'H01-OUT', 'mehnati'], ['sister', 'Didi', 'H01-R1', 'samajhdaar']], line: 'Didi, main aa gaya!' },
+  dukaan: { name: '🛒 Dukaan', houses: [['store', 0, 0, 4]], objects: [['road', 0, 36], ['lamp', -20, 28], ['box', 16, 20]], chars: [['kid', 'Chotu', 'H01-OUT', 'khush'], ['karen', 'Dukandaar Aunty', 'H01-R1', 'tez']], line: 'Aunty, ek chocolate do!' },
+  hospital: { name: '🏥 Hospital', houses: [['hospital', 0, 0, 6]], objects: [['road', 0, 40], ['tree', -36, 22]], chars: [['kid', 'Chotu', 'H01-OUT', 'darpok'], ['doctor', 'Doctor Sahab', 'H01-R1', 'shaant']], line: 'Daro mat, sab theek ho jayega.' },
+  police: { name: '🚓 Police Station', houses: [['police station', 0, 0, 7]], objects: [['road', 0, 40], ['lamp', 22, 30]], chars: [['kid', 'Chotu', 'H01-OUT', 'bahadur'], ['cop', 'Inspector', 'H01-R1', 'sakht par nek']], line: 'Chinta mat karo, hum hain na!' },
+  park: { name: '🌳 Park', houses: [['house', -46, -26, 5]], objects: [['tree', -14, 14], ['tree', 16, 10], ['tree', 30, 26], ['tree', -30, 28], ['road', 0, 44], ['lamp', 0, 24], ['box', 8, 18]], chars: [['kid', 'Chotu', 'H01-OUT', 'khush'], ['brother', 'Bhaiya', 'H01-OUT', 'mazedaar']], line: 'Bhaiya, pakdo mujhe!' },
+  cafe: { name: '☕ Cafe', houses: [['cafe', 0, 0, 9]], objects: [['road', 0, 36], ['tree', 26, 18]], chars: [['sister', 'Didi', 'H01-OUT', 'khush'], ['chef', 'Chef', 'H01-R1', 'garv wala']], line: 'Aaj ki special chai taiyaar hai!' },
+  library: { name: '📚 Library', houses: [['library', 0, 0, 11]], objects: [['road', 0, 38], ['tree', -28, 20]], chars: [['nerd', 'Padhaku', 'H01-OUT', 'shaant'], ['teacher', 'Teacher', 'H01-R1', 'pyaar wali']], line: 'Kitaab padho, duniya jaano.' },
+  cinema: { name: '🎬 Cinema', houses: [['cinema', 0, 0, 12]], objects: [['road', 0, 40], ['lamp', -24, 30], ['lamp', 24, 30]], chars: [['kid', 'Chotu', 'H01-OUT', 'utsahit'], ['mom', 'Mummy', 'H01-OUT', 'pyaar wali']], line: 'Film shuru hone wali hai!' }
+}
+function readyProject(kind) {
+  const r = READY[kind]; const p = baseProject(r.name)
+  for (const [t, x, z, seed] of r.houses) p.houses.push(houseDef(t, x, z, 0, seed))
+  for (const [k, x, z] of r.objects) p.objects.push(objDef(k, x, z))
+  const cs = r.chars.map(([preset, name, place, sw]) => charDef(preset, name, place, { swabhav: sw, home: 'H01' }))
+  p.characters.push(...cs)
+  p.clips = [
+    { id: uid('cl'), type: 'env', start: 0, dur: 22, env: 'day' },
+    { id: uid('cl'), type: 'narration', start: 0.3, dur: 3.2, text: r.name.replace(/^\S+ /, '') + ' mein aaj kuch khaas hone wala hai.' },
+    { id: uid('cl'), type: 'camera', start: 0, dur: 9, mode: 'follow', char: cs[0].code },
+    { id: uid('cl'), type: 'move', start: 0.6, dur: 8, char: cs[0].code, from: cs[0].place, to: 'H01-R1', speed: 6 },
+    { id: uid('cl'), type: 'dialogue', start: 10, dur: 3.5, char: cs[1].code, text: r.line, face: 'smile', bhaav: 'khushi' },
+    { id: uid('cl'), type: 'camera', start: 9, dur: 8, mode: 'close', char: cs[1].code }
+  ]
+  return p
+}
+function sheharProject() {
+  const p = baseProject('🌆 Poora Shehar'); p.format = 'long'; p.parts = [1, 2, 3].map(i => ({ id: uid('part_'), title: 'Part ' + i, state: 'pending' }))
+  const defs = [['house', -70, -30, 5], ['house', -24, -34, 9], ['store', 24, -34, 4], ['school', 72, -30, 8], ['hospital', -70, 34, 6], ['police station', -24, 38, 7], ['cafe', 24, 38, 9], ['library', 72, 34, 11]]
+  for (const [t, x, z, seed] of defs) p.houses.push(houseDef(t, x, z, 0, seed))
+  p.objects.push(objDef('road', 0, 2), objDef('tree', -46, 14), objDef('tree', 0, -14), objDef('tree', 48, 14), objDef('lamp', -40, 8), objDef('lamp', 40, 8), objDef('lamp', 0, -8))
+  const log = [['kid', 'Chotu', 'khush'], ['mom', 'Mummy', 'pyaar wali'], ['dad', 'Papa', 'mehnati'], ['sister', 'Didi', 'samajhdaar'], ['brother', 'Bhaiya', 'mazedaar'], ['teacher', 'Teacher', 'pyaar wali'], ['doctor', 'Doctor', 'shaant'], ['cop', 'Inspector', 'nek'], ['chef', 'Chef', 'garv wala'], ['nerd', 'Padhaku', 'shaant'], ['grandma', 'Daadi', 'katha sunane wali'], ['grandpa', 'Daada', 'anubhavi'], ['farmer', 'Kisan Kaka', 'mehnati'], ['gamer', 'Gamer Bhai', 'tez'], ['scientist', 'Scientist', 'jigyasu']]
+  log.forEach(([preset, name, sw], i) => {
+    const home = 'H0' + (i % 8 + 1)
+    p.characters.push(charDef(preset, name, home + '-OUT', { swabhav: sw, home }))
+  })
+  p.ambient = { on: true, count: 4 }
+  const a = p.characters[0], b = p.characters[1]
+  p.clips = [
+    { id: uid('cl'), type: 'env', start: 0, dur: 26, env: 'day' },
+    { id: uid('cl'), type: 'narration', start: 0.3, dur: 3.5, text: 'Ye hai hamara shehar, jahan sab ek dusre ko jaante hain.' },
+    { id: uid('cl'), type: 'camera', start: 0, dur: 10, mode: 'wide', char: a.code },
+    { id: uid('cl'), type: 'move', start: 0.6, dur: 9, char: a.code, from: 'H01-OUT', to: 'H03-OUT', speed: 7 },
+    { id: uid('cl'), type: 'dialogue', start: 11, dur: 3.5, char: b.code, text: 'Chotu, dukaan se doodh le aana!', face: 'smile', bhaav: 'pyaar' },
+    { id: uid('cl'), type: 'camera', start: 10, dur: 9, mode: 'follow', char: a.code }
+  ]
+  return p
+}
+function newProject(format = 'short') {
+  const p = baseProject(format === 'long' ? 'Meri Lambi Kahani (Long)' : 'Meri Kahani (Short)'); p.format = format; if (format === 'long') p.parts = [1,2,3].map(i => ({ id: uid('part_'), title: 'Part ' + i, state: 'pending' }))
+  p.houses.push(houseDef('house', 0, 0, 0, 5)); p.objects.push(objDef('tree', -26, 18), objDef('road', 0, 34))
+  const a = charDef('kid', 'Chotu', 'H01-OUT'), b = charDef('mom', 'Mummy', 'H01-R1'); p.characters.push(a, b)
+  p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 20, env: 'day' }, { id: uid('cl'), type: 'camera', start: 0, dur: 20, mode: 'follow', char: a.code }]
+  return p
+}
+
+// ---------- State ----------
+let project = demoProject(), screen = 'home', mode = 'scene' // scene | world
+let renderer, scene, camera, worldGroup, sun, hemi, rainPts
+let built = { houses: new Map(), chars: new Map(), objects: new Map(), places: new Map(), cutMeshes: [], ambient: [] }
+let playT = 0, playing = false, lastNow = 0, selected = null, undoStack = [], redoStack = []
+let camOrbit = { yaw: 0.5, pitch: 0.55, dist: 55, target: new THREE.Vector3(0, 4, 8) }
+const totalDur = () => Math.max(5, ...project.clips.map(c => c.start + c.dur))
+const charByCode = c => project.characters.find(x => x.code === c)
+
+// ---------- 3D duniya banana ----------
+function codeSprite(text) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96; const x = c.getContext('2d')
+  x.fillStyle = '#ffb300'; x.beginPath(); x.roundRect(28, 14, 200, 68, 20); x.fill()
+  x.fillStyle = '#221a00'; x.font = 'bold 44px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 128, 50)
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }))
+  sp.scale.set(4.4, 1.65, 1); sp.position.y = 7.4; sp.name = 'codeSprite'; return sp
+}
+function makeObject(o) {
+  const g = new THREE.Group(); const M = (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.9 })
+  const box = (w, h, d, col, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(col)); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m }
+  if (o.kind === 'tree') { box(1.4, 6, 1.4, '#7a4a21', 0, 3, 0); const s = new THREE.Mesh(new THREE.SphereGeometry(4.6, 10, 8), M('#3f9e3a')); s.position.y = 9.5; s.castShadow = true; g.add(s); const s2 = new THREE.Mesh(new THREE.SphereGeometry(3, 9, 7), M('#57b84a')); s2.position.set(2.6, 7.6, 1); g.add(s2) }
+  else if (o.kind === 'road') { const m = box(90, 0.18, 13, '#4a4f5a', 0, 0.02, 0); m.castShadow = false; for (let x = -40; x <= 40; x += 8) box(4, 0.06, 0.7, '#f4f1e8', x, 0.14, 0).castShadow = false }
+  else if (o.kind === 'lamp') { box(0.5, 11, 0.5, '#3a3d42', 0, 5.5, 0); const b = box(1.6, 1.6, 1.6, '#fff2b0', 0, 11.4, 0); b.material.emissive = new THREE.Color('#ffdf80'); b.material.emissiveIntensity = 0.7 }
+  else if (o.kind === 'room') { try { const r = indoor({ kind: o.room || 'living', at: [0, 0, 0], seed: o.seed || 3 }); r.scale.setScalar(0.62); g.add(r) } catch { box(10, 6, 1, '#e8dfd0', 0, 3, -5) } }
+  else if (o.kind === 'box') box(4, 4, 4, o.color || '#c98a4b', 0, 2, 0)
+  else if (o.kind === 'kit' || o.kind === 'glb') {
+    box(3, 3, 3, '#9aa3ad', 0, 1.5, 0) // placeholder jab tak model load ho
+    const url = o.kind === 'kit' ? 'kits/' + o.file : (o.data || o.url)
+    // Kit models ke .bin/.png repo mein base64 text (.b64.txt) hain (GitHub par text-only push ke liye);
+    // load ke time unhe data URI bana kar gltf mein jod dete hain — model waisa hi chalta hai.
+    const loadKit = async (u) => {
+      const g = await (await fetch(u)).json(); const dir = u.slice(0, u.lastIndexOf('/') + 1)
+      const embed = async (uri, mime) => { if (!uri || uri.startsWith('data:')) return uri; const t = await (await fetch(dir + uri + '.b64.txt')).text(); return `data:${mime};base64,` + t.replace(/\s/g, '') }
+      for (const b of g.buffers || []) b.uri = await embed(b.uri, 'application/octet-stream')
+      for (const im of g.images || []) im.uri = await embed(im.uri, im.mimeType || 'image/png')
+      return new Promise((ok, no) => new GLTFLoader().parse(JSON.stringify(g), dir, ok, no))
+    }
+    if (url) (o.kind === 'kit' ? loadKit(url) : new Promise((ok, no) => new GLTFLoader().load(url, ok, undefined, no))).then(gltf => {
+      g.clear(); const m = gltf.scene; const bb = new THREE.Box3().setFromObject(m), sz = bb.getSize(new THREE.Vector3())
+      const target = o.kind === 'kit' ? 7 : 8; if (sz.y > 0) m.scale.setScalar(target / sz.y)
+      const bb2 = new THREE.Box3().setFromObject(m); m.position.y = -bb2.min.y; g.add(m)
+      if (gltf.animations?.length) { const mx = new THREE.AnimationMixer(m); mx.clipAction(gltf.animations[0]).play(); g.userData.mixer = mx }
+      else if (o.kind === 'glb') toast('ℹ️ Is model mein animation nahi hai — saman (prop) ki tarah rakha hai')
+    }).catch(() => toast('⚠️ Model load nahi hua'))
+  }
+  g.position.set(o.x, 0, o.z); g.rotation.y = (o.turn || 0) * Math.PI / 180; g.scale.setScalar(o.scale || 1)
+  g.traverse(m => m.userData.sel = { kind: 'object', code: o.code })
+  return g
+}
+function rebuildWorld() {
+  if (!scene) return
+  if (worldGroup) { scene.remove(worldGroup) }
+  worldGroup = new THREE.Group(); scene.add(worldGroup)
+  built = { houses: new Map(), chars: new Map(), objects: new Map(), places: new Map(), cutMeshes: [], ambient: [] }
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshStandardMaterial({ color: '#6fae4f', roughness: 1 }))
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.32; ground.receiveShadow = true; worldGroup.add(ground)
+  for (const h of project.houses) {
+    let B
+    try { B = building({ type: h.type, seed: h.seed, at: [h.x, 0, h.z], turn: (h.turn || 0) * Math.PI / 180, ground: false }) }
+    catch (e) { console.warn('building fail', h.type, e); const r = indoor({ kind: 'living', at: [h.x, 0, h.z], seed: h.seed }); B = { root: r, rooms: [{ name: 'living room', kind: 'living', center: [h.x, 0, h.z] }], doors: [], route: () => [[h.x, 0, h.z + 18], [h.x, 0, h.z]], outside: [h.x, 0, h.z + 18] } }
+    if (h.scale && h.scale !== 1) B.root.scale.setScalar(h.scale)
+    B.root.traverse(m => { if (m.isMesh) { m.castShadow = settings.quality === 'high'; if (!m.userData.sel) m.userData.sel = { kind: 'house', code: h.code }; if (m.userData.cut) built.cutMeshes.push({ mesh: m, house: h.code }) } })
+    worldGroup.add(B.root); built.houses.set(h.code, B)
+    B.rooms.forEach((rm, i) => built.places.set(`${h.code}-R${i + 1}`, { code: `${h.code}-R${i + 1}`, label: `${h.code} ${rm.name}`, house: h.code, room: rm.name, pos: rm.center }))
+    built.places.set(`${h.code}-OUT`, { code: `${h.code}-OUT`, label: `${h.code} bahar`, house: h.code, room: 'outside', pos: B.outside })
+    ;(B.doors || []).forEach((d, i) => d.code = `${h.code}-D${i + 1}`)
+  }
+  for (const p of project.places || []) built.places.set(p.code, { code: p.code, label: p.label || p.code, pos: [p.x, 0, p.z] })
+  for (const o of project.objects) { const g = makeObject(o); worldGroup.add(g); built.objects.set(o.code, g) }
+  for (const c of project.characters) {
+    let opts
+    try { opts = cast(c.preset, { name: c.code, seed: c.seed }) } catch { opts = { name: c.code } }
+    const L = c.look || {}
+    if (L.skin) opts.skin = L.skin
+    if (L.topColor) opts.top = { ...(opts.top || { kind: 'tee' }), color: L.topColor }
+    if (L.pantsColor) opts.pants = { ...(opts.pants || { kind: 'jeans' }), color: L.pantsColor }
+    if (L.hairStyle || L.hairColor) opts.hair = { ...(opts.hair || {}), ...(L.hairStyle ? { style: L.hairStyle } : {}), ...(L.hairColor ? { color: L.hairColor } : {}) }
+    if (L.face) opts.face = L.face
+    if (L.scale) opts.scale = (opts.scale || 1) * L.scale
+    if (L.wear) opts.wear = L.wear
+    if (L.body) opts.body = L.body
+    if (L.topKind) opts.top = { ...(opts.top || {}), kind: L.topKind }
+    if (L.pantsKind) opts.pants = { ...(opts.pants || {}), kind: L.pantsKind }
+    let ch
+    try { ch = Classic(opts) } catch (e) { console.warn('Classic fail', e); ch = Classic({ name: c.code }) }
+    ch.root.add(codeSprite(c.code))
+    ch.root.traverse(m => { if (m.isMesh) { m.castShadow = settings.quality === 'high'; m.userData.sel = { kind: 'char', code: c.code } } })
+    if (L.shirtImg) { try { const tex = new THREE.TextureLoader().load(L.shirtImg); ch.root.traverse(m => { if (m.isMesh && m.position.y > 2.4 && m.position.y < 4.4 && Math.abs(m.position.x) < 0.4) { m.material = m.material.clone(); m.material.map = tex; m.material.needsUpdate = true } }) } catch {} }
+    worldGroup.add(ch.root); built.chars.set(c.code, ch)
+  }
+  // sadak par aam log (ambient) — default band, ginti A23 ke hisaab se kam
+  if (project.ambient?.on) {
+    const presets = ['kid', 'mom', 'dad', 'sister', 'brother', 'grandma', 'farmer', 'gamer']
+    const n = Math.max(0, Math.min(10, project.ambient.count || 4))
+    for (let i = 0; i < n; i++) {
+      try {
+        const ch = Classic(cast(presets[i % presets.length], { name: 'amb' + i, seed: 11 + i * 13 }))
+        worldGroup.add(ch.root); built.ambient.push(ch)
+      } catch {}
+    }
+  }
+  fixMovePaths(); seek(playT)
+}
+function placePos(code) { return built.places.get(code)?.pos || [0, 0, 14] }
+function pathBetween(fromCode, toCode) {
+  const A = built.places.get(fromCode), Bp = built.places.get(toCode)
+  if (!A || !Bp) return [placePos(fromCode), placePos(toCode)]
+  if (A.house && A.house === Bp.house) { const B = built.houses.get(A.house); try { const pts = B.route(A.room, Bp.room); if (pts?.length > 1) return pts } catch {} }
+  if (A.house && Bp.house && A.house !== Bp.house) {
+    const p1 = pathBetween(fromCode, A.house + '-OUT'), p2 = pathBetween(Bp.house + '-OUT', toCode)
+    return [...p1, ...p2.slice(1)]
+  }
+  // bahar ka raasta: seedha, par ghar ke beech se na guzre isliye bahar wale point se hokar
+  const a = A.pos, b = Bp.pos, mid = [(a[0] + b[0]) / 2, 0, Math.max(a[2], b[2]) + 6]
+  return [a, mid, b]
+}
+function fixMovePaths() {
+  for (const cl of project.clips) if (cl.type === 'move') {
+    cl._path = pathBetween(cl.from, cl.to)
+    let len = 0; for (let i = 1; i < cl._path.length; i++) len += Math.hypot(cl._path[i][0] - cl._path[i - 1][0], cl._path[i][2] - cl._path[i - 1][2])
+    cl._len = len; if (!cl._durLocked) cl.dur = Math.max(1.5, len / (cl.speed || 6) + 0.3)
+  }
+}
+function alongPath(path, dist) {
+  let rem = dist
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    if (rem <= L) { const t = L ? rem / L : 0; return { pos: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) } }
+    rem -= L
+  }
+  const a = path[path.length - 2] || path[0], b = path[path.length - 1]
+  return { pos: b, yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) }
+}
+
+// ---------- Deterministic seek(t): editor aur export dono yahi ----------
+const ACTIONS = { sit: '🪑 Baitho', sleep: '😴 So jao', scared: '😱 Daro', run: '🏃 Bhaago (jagah par)', ...Object.fromEntries(EMOTE_NAMES.map(n => [n, '🎭 ' + n])) }
+function applyCustomAction(ch, cl, lt) {
+  const keys = (cl.keys || []).slice().sort((a, b) => a.t - b.t)
+  if (!keys.length) return
+  let a = keys[0], b = keys[keys.length - 1]
+  for (let i = 0; i < keys.length - 1; i++) if (lt >= keys[i].t && lt <= keys[i + 1].t) { a = keys[i]; b = keys[i + 1]; break }
+  const f = b.t > a.t ? Math.max(0, Math.min(1, (lt - a.t) / (b.t - a.t))) : 0
+  const mix = (x, y) => (x || [0, 0]).map((v, i) => v + ((y || [0, 0])[i] - v) * f)
+  try { ch.pose({ armL: mix(a.armL, b.armL), armR: mix(a.armR, b.armR), legL: mix(a.legL, b.legL), legR: mix(a.legR, b.legR), head: mix(a.head, b.head), torso: mix(a.torso, b.torso) }); if (cl.face) ch.setFace(cl.face) } catch {}
+}
+function applyAction(ch, action, lt, dur = 3) {
+  if (EMOTES[action]) { try { playEmote(ch, action, lt % (EMOTES[action].dur || dur), EMOTES[action].dur || dur); return } catch {} }
+  const s = Math.sin
+  if (action === 'wave') { ch.setFace('happy'); ch.pose({ armR: [160 + s(lt * 9) * 28, 18], armL: [6, 8], head: [0, s(lt * 4) * 6, 0] }) }
+  else if (action === 'dance') { ch.setFace('happy'); ch.root.position.y += Math.abs(s(lt * 6)) * 0.7; ch.root.rotation.y += s(lt * 3) * 0.7; ch.pose({ armL: [130 + s(lt * 6) * 40, 30], armR: [130 - s(lt * 6) * 40, 30], legL: [s(lt * 6) * 26], legR: [-s(lt * 6) * 26] }) }
+  else if (action === 'jump') { ch.setFace('happy'); ch.root.position.y += Math.abs(s(lt * 4.2)) * 2.6; ch.pose({ armL: [150, 24], armR: [150, 24], legL: [24], legR: [-14] }) }
+  else if (action === 'sit') { ch.root.position.y -= 1.7; ch.pose({ legL: [88], legR: [88], armL: [30, 10], armR: [30, 10] }) }
+  else if (action === 'sleep') { ch.setFace('sleep'); ch.root.rotation.x = -Math.PI / 2 + 0.08; ch.root.position.y += 1.1; ch.pose({ armL: [8, 4], armR: [8, 4] }) }
+  else if (action === 'scared') { ch.setFace('scared'); ch.root.position.x += s(lt * 38) * 0.07; ch.pose({ armL: [118, 34], armR: [118, 34], head: [-8, s(lt * 7) * 12, 0], torso: [-6, 0, 0] }) }
+  else if (action === 'laugh') { ch.setFace('laugh'); ch.pose({ torso: [10 + s(lt * 9) * 9, 0, 0], head: [-12, 0, s(lt * 9) * 5], armL: [44, 16], armR: [44, 16] }) }
+  else if (action === 'clap') { ch.setFace('happy'); const k = s(lt * 10) * 16; ch.pose({ armL: [84, -24 + k], armR: [84, -24 + k] }) }
+  else if (action === 'point') { ch.setFace('determined'); ch.pose({ armR: [88, 2], armL: [8, 8], head: [0, -6, 0] }) }
+  else if (action === 'think') { ch.setFace('worried'); ch.pose({ armR: [96, -52], armL: [40, -30], head: [14, 8, 6] }) }
+  else if (action === 'run') { ch.walk(lt * 26, 46, 1) }
+}
+let currentCaption = ''
+function seek(t, forExport = false) {
+  playT = Math.max(0, t)
+  if (!scene) return ''
+  const clips = [...project.clips].sort((a, b) => a.start - b.start)
+  // environment
+  const envClip = clips.filter(c => c.type === 'env' && c.start <= t).pop()
+  applyEnv(envClip?.env || 'day', t)
+  currentCaption = ''
+  const narr = clips.filter(c => c.type === 'narration' && t >= c.start && t < c.start + c.dur).pop()
+  if (narr) currentCaption = '🎙️ ' + narr.text
+  project.characters.forEach((c, idx) => {
+    const ch = built.chars.get(c.code); if (!ch) return
+    let pos = [...placePos(c.place)], yaw = (c.yaw || 0) * Math.PI / 180
+    // separation: ek hi jagah par khade characters alag-alag
+    pos[0] += (idx % 3 - 1) * 2.6
+    let walking = null, action = null, dialogue = null
+    for (const cl of clips) {
+      if (cl.char !== c.code) continue
+      if (cl.type === 'move') {
+        if (t >= cl.start + cl.dur) { const end = alongPath(cl._path || [pos, placePos(cl.to)], 1e9); pos = [...end.pos]; pos[0] += (idx % 2 ? 2.4 : -2.4); yaw = end.yaw }
+        else if (t >= cl.start) walking = cl
+      }
+      if (cl.type === 'action' && t >= cl.start && t < cl.start + cl.dur) action = cl
+      if (cl.type === 'dialogue' && t >= cl.start && t < cl.start + cl.dur) dialogue = cl
+    }
+    ch.root.rotation.set(0, yaw, 0); ch.root.position.set(pos[0], pos[1], pos[2])
+    try { ch.pose({ armL: [4, 7], armR: [4, 7], legL: [0], legR: [0], head: [0, 0, 0], torso: [0, 0, 0] }); ch.setFace(c.look?.face || 'neutral'); ch.speak?.(null) } catch {}
+    if (walking) {
+      const dist = Math.min(walking._len || 0, (walking.speed || 6) * (t - walking.start))
+      const at = alongPath(walking._path, dist + (idx % 3 - 1) * 0) // separation offset neeche
+      ch.root.position.set(at.pos[0] + (idx % 2 ? 1.1 : -1.1) * Math.cos(at.yaw), at.pos[1] + 0.08, at.pos[2] - (idx % 2 ? 1.1 : -1.1) * Math.sin(at.yaw))
+      ch.root.rotation.y = at.yaw
+      try { ch.walk(3.6 * dist, walking.speed > 8 ? 44 : 34, walking.speed > 8 ? 1 : 0) } catch {}
+    } else if (action && action.action === 'custom') applyCustomAction(ch, action, t - action.start)
+    else if (action) applyAction(ch, action.action, t - action.start, action.dur)
+    else { try { ch.idle(t + idx * 2) } catch {} }
+    if (dialogue) {
+      const lt = t - dialogue.start
+      try {
+        ch.setFace(dialogue.face || 'smile')
+        const amp = dialogue._peaks ? dialogue._peaks[Math.min(dialogue._peaks.length - 1, Math.floor(lt * 12))] || 0 : (0.35 + 0.65 * Math.abs(Math.sin(lt * 11) * Math.sin(lt * 3.7)))
+        ch.speak?.({ open: amp, wide: 0.3, round: 0.15 })
+      } catch {}
+      if (!narr) currentCaption = (c.name ? c.name + ': ' : '') + dialogue.text
+    }
+    const propClip = clips.filter(c => c.type === 'prop' && c.char === c.code && t >= c.start && t < c.start + c.dur).pop()
+    ch._propCache ??= {}
+    for (const [pn, pg] of Object.entries(ch._propCache)) pg.visible = propClip?.prop === pn
+    if (propClip && PROP_NAMES.includes(propClip.prop)) {
+      if (!ch._propCache[propClip.prop]) { try { const pg = prop(propClip.prop, {}); pg.scale.setScalar(1.15); ch.root.add(pg); ch._propCache[propClip.prop] = pg } catch {} }
+      const pg = ch._propCache[propClip.prop]
+      if (pg) { pg.visible = !forExport || true; const at = pg.userData.at; pg.position.set(at === 'hand' ? 1.9 : 0, at === 'head' ? 6.6 : at === 'chest' ? 3.9 : 2.6, at === 'hand' ? 0.7 : 1.0); pg.rotation.y = 0 }
+    }
+    const sp = ch.root.getObjectByName('codeSprite'); if (sp) sp.visible = !forExport && mode === 'world'
+  })
+  // ambient log sadak par idhar-udhar (deterministic)
+  built.ambient.forEach((ch, i) => {
+    const speed = 3.2 + (i % 3), span = 150, ph = ((t * speed + i * 37) % (span * 2))
+    const x = ph < span ? -span / 2 + ph : span / 2 - (ph - span)
+    ch.root.position.set(x, 0.08, 30 + (i % 2) * 6)
+    ch.root.rotation.y = ph < span ? Math.PI / 2 : -Math.PI / 2
+    try { ch.walk(3.6 * (t * speed + i * 37), 30, 0) } catch {}
+  })
+  // door ki cheezein band (halka load): camera se bahut door ghar/saman chhupao
+  const camT = camera.userData.look || camOrbit.target
+  for (const [code, B] of built.houses) { const h = project.houses.find(x => x.code === code); if (h) B.root.visible = Math.hypot(h.x - camT.x, h.z - camT.z) < 230 }
+  for (const [code, g] of built.objects) { const o = project.objects.find(x => x.code === code); if (o && o.kind !== 'road') g.visible = Math.hypot(o.x - camT.x, o.z - camT.z) < 200 }
+  // darwaze: paas character ho to khulein
+  for (const B of built.houses.values()) for (const d of B.doors || []) {
+    let near = 1e9
+    for (const ch of built.chars.values()) near = Math.min(near, Math.hypot(ch.root.position.x - d.pos[0], ch.root.position.z - d.pos[2]))
+    try { d.open(Math.max(0, Math.min(1, 1 - (near - 2.5) / 5))) } catch {}
+  }
+  // camera
+  const camClip = clips.filter(c => c.type === 'camera' && t >= c.start && t < c.start + c.dur).pop()
+  // (camera clamp seek ke aakhir mein)
+  if (forExport || (playing && camClip)) applyCameraClip(camClip, t)
+  else if (mode === 'scene' && camClip && params.get('cam') === 'clip') applyCameraClip(camClip, t)
+  else applyOrbitCam()
+  // cutaway: sirf woh chhat/deewar hatao jo camera aur nazar ke beech mein hai
+  const look = camera.userData.look || new THREE.Vector3()
+  const seg = new THREE.Line3(camera.position.clone(), look.clone()), tmpP = new THREE.Vector3()
+  for (const { mesh } of built.cutMeshes) {
+    if (!mesh.userData._box) { mesh.updateWorldMatrix(true, false); mesh.userData._box = new THREE.Box3().setFromObject(mesh) }
+    const b = mesh.userData._box, center = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3())
+    seg.closestPointToPoint(center, true, tmpP)
+    const between = tmpP.distanceTo(center) < Math.max(size.x, size.y, size.z) * 0.62 && tmpP.distanceTo(look) > 4 && tmpP.distanceTo(camera.position) > 3
+    mesh.visible = !between
+  }
+  if (camera.position.y < 2.2) camera.position.y = 2.2
+  const cap = $('#caption'); if (cap) cap.textContent = settings.captions ? currentCaption : ''
+  const tl = $('#seekRange'); if (tl && document.activeElement !== tl) tl.value = playT
+  const tt = $('#timeLabel'); if (tt) tt.textContent = playT.toFixed(1) + ' / ' + totalDur().toFixed(1) + ' sec'
+  return currentCaption
+}
+function applyOrbitCam() {
+  const { yaw, pitch, dist, target } = camOrbit
+  camera.position.set(target.x + dist * Math.cos(pitch) * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * Math.cos(pitch) * Math.cos(yaw))
+  camera.lookAt(target); camera.userData.look = target.clone()
+}
+function applyCameraClip(cl, t) {
+  if (!cl) { applyOrbitCam(); return }
+  const ch = cl.char ? built.chars.get(cl.char) : null
+  const p = ch ? ch.root.position : new THREE.Vector3(0, 0, 0)
+  const lt = t - cl.start
+  if (cl.mode === 'fix' && cl.pos) { camera.position.set(...cl.pos); camera.lookAt(...(cl.look || [0, 4, 0])); camera.userData.look = new THREE.Vector3(...(cl.look || [0, 4, 0])) }
+  else if (cl.mode === 'close') { camera.position.set(p.x + 6.5, p.y + 6, p.z + 12); camera.lookAt(p.x, p.y + 4, p.z); camera.userData.look = new THREE.Vector3(p.x, p.y + 4, p.z) }
+  else if (cl.mode === 'wide') { camera.position.set(p.x + 26, p.y + 22, p.z + 42); camera.lookAt(p.x, p.y + 3, p.z); camera.userData.look = new THREE.Vector3(p.x, p.y + 3, p.z) }
+  else if (cl.mode === 'orbit') { const a = lt * 0.35; camera.position.set(p.x + Math.sin(a) * 20, p.y + 9, p.z + Math.cos(a) * 20); camera.lookAt(p.x, p.y + 3.6, p.z); camera.userData.look = new THREE.Vector3(p.x, p.y + 3.6, p.z) }
+  else { // follow
+    camera.position.set(p.x + 10, p.y + 13, p.z + 19)
+    camera.lookAt(p.x, p.y + 3.6, p.z); camera.userData.look = new THREE.Vector3(p.x, p.y + 3.6, p.z)
+  }
+}
+// Camera framing check: character frame mein hai? chehra dikh raha hai? deewar beech mein hai?
+function framingCheck(t = playT) {
+  seek(t, true)
+  const out = []
+  const v = new THREE.Vector3()
+  for (const c of project.characters) {
+    const ch = built.chars.get(c.code); if (!ch) continue
+    const head = ch.root.position.clone(); head.y += 5.6
+    v.copy(head).project(camera)
+    const inFrame = v.z < 1 && Math.abs(v.x) < 0.92 && Math.abs(v.y) < 0.92
+    // deewar beech mein? camera se chehre tak ray, cut meshes se takraye to
+    const dir = head.clone().sub(camera.position), dist = dir.length()
+    const ray = new THREE.Raycaster(camera.position, dir.normalize(), 1, dist - 2)
+    const blocked = ray.intersectObjects(built.cutMeshes.map(x => x.mesh).filter(m => m.visible), false).length > 0
+    out.push({ code: c.code, name: c.name, inFrame, blocked, score: (inFrame ? 2 : 0) + (blocked ? -2 : 1) })
+  }
+  return out
+}
+function suggestCamera(t = playT) {
+  // kharab angle ho to sahi camera clip sujhao: bolne/chalne wale par follow/close
+  const bad = framingCheck(t).filter(x => !x.inFrame || x.blocked)
+  if (!bad.length) return null
+  const clips = [...project.clips].sort((a, b) => a.start - b.start)
+  const focus = clips.find(c => ['dialogue', 'move', 'action'].includes(c.type) && t >= c.start && t < c.start + c.dur)
+  const code = focus?.char || bad[0].code
+  return { id: uid('cl'), type: 'camera', start: +t.toFixed(1), dur: 6, mode: focus?.type === 'dialogue' ? 'close' : 'follow', char: code }
+}
+function applyEnv(env, t) {
+  const conf = {
+    day: { bg: '#87ceeb', sun: 2.6, sunCol: '#fff3d6', hemi: 0.95, fog: null },
+    sunset: { bg: '#f7a56b', sun: 1.7, sunCol: '#ff9a4d', hemi: 0.6, fog: ['#f2b183', 90, 320] },
+    night: { bg: '#101a3a', sun: 0.35, sunCol: '#9db8ff', hemi: 0.32, fog: ['#101a3a', 70, 280] },
+    rain: { bg: '#5d6d84', sun: 1.1, sunCol: '#cfd8e6', hemi: 0.65, fog: ['#5d6d84', 55, 220] },
+    horror: { bg: '#070a14', sun: 0.22, sunCol: '#7d9bff', hemi: 0.22, fog: ['#0a0f1e', 26, 130] }
+  }[env] || {}
+  if (scene) { scene.background = new THREE.Color(conf.bg); scene.fog = conf.fog ? new THREE.Fog(conf.fog[0], conf.fog[1], conf.fog[2]) : null }
+  if (sun) { sun.intensity = conf.sun; sun.color.set(conf.sunCol) }
+  if (hemi) hemi.intensity = conf.hemi
+  if (rainPts) { rainPts.visible = env === 'rain'; if (rainPts.visible) rainPts.position.y = -((t * 26) % 30) }
+}
+
+// ---------- UI ----------
+const params = new URLSearchParams(location.search)
+function header(back) {
+  const h = el('header', '', `<span class="logo">🧱</span><h1>${APP_NAME}</h1>`)
+  if (back) { const b = el('button', 'ghost', '⬅️ Wapas'); b.onclick = () => show('home'); h.append(b) }
+  const s = el('button', 'ghost', '⚙️'); s.title = 'Settings'; s.onclick = () => show('settings'); h.append(s)
+  return h
+}
+async function show(name) {
+  screen = name; playing = false
+  const app = $('#app'); app.innerHTML = ''
+  if (name === 'home') return homeScreen(app)
+  if (name === 'editor') return editorScreen(app)
+  if (name === 'settings') return settingsScreen(app)
+  if (name === 'studio') return studioScreen(app)
+  if (name === 'library') return libraryScreen(app)
+  if (name === 'story') return storyScreen(app)
+}
+async function homeScreen(app) {
+  app.append(header(false))
+  const s = el('div', 'screen')
+  s.innerHTML = `<p style="font-size:19px">🎬 Apni 3D kahani ka video banao — character chalenge, bolenge, ghar ke andar jayenge!</p>`
+  const mk = (label, cls, fn) => { const b = el('button', 'big ' + cls, label); b.onclick = fn; s.append(b); return b }
+  mk('▶️ Demo Kahani Dekho (1 tap)', 'primary', () => openProject(demoProject()))
+  mk('🛠️ Khud Banao — haath se duniya + scene (AI madad bhi hai)', 'green', () => openProject(newProject('short'), { mode: 'world' }))
+  mk('✨ AI se Banao — Script + Prompt do, Gemini banaye', 'primary', () => openProject(newProject('short'), { story: true }))
+  mk('📱 Nayi Short Kahani (9:16 khada)', '', () => openProject(newProject('short')))
+  mk('🖥️ Nayi Long Kahani (16:9 leta, part-wise)', '', () => openProject(newProject('long')))
+  s.append(el('h2', '', '🏠 Ready-made Jagah (sajayi hui)'))
+  const g = el('div', 'grid')
+  for (const [k, label] of [['mohalla', '🏘️ Mohalla'], ['ghar2', '🏡 Dusra Ghar'], ['school', '🏫 School'], ['dukaan', '🛒 Dukaan'], ['hospital', '🏥 Hospital'], ['police', '🚓 Police Station'], ['park', '🌳 Park'], ['cafe', '☕ Cafe'], ['library', '📚 Library'], ['cinema', '🎬 Cinema'], ['horror', '👻 Darawni Raat'], ['shehar', '🌆 Poora Shehar (15 log)']]) {
+    const b = el('button', '', label + '<br><small>Ready-made</small>'); b.onclick = () => openProject(templateProject(k)); g.append(b)
+  }
+  s.append(g)
+  mk('📚 Library — Character / Ghar / Saman', '', () => show('library'))
+  mk('⚙️ Settings — Awaaz ki Chabi (API Key)', '', () => show('settings'))
+  const saved = await idb.all('projects').catch(() => [])
+  if (saved.length) {
+    s.append(el('h2', '', '💾 Meri Save Kahaaniyan'))
+    for (const { key, value } of saved.sort((a, b) => (b.value.updated || 0) - (a.value.updated || 0))) {
+      const row = el('div', 'clip', `<b>${esc(value.name)}</b>`)
+      const o = el('button', 'green', '▶️ Kholo'); o.onclick = () => openProject(value)
+      const d = el('button', 'red', '🗑️'); d.onclick = async () => { await idb.del('projects', key); show('home') }
+      row.append(o, d); s.append(row)
+    }
+  }
+  const imp = el('button', 'big', '📥 Backup File Daalo (ZIP/JSON)')
+  imp.onclick = () => pickFile('.zip,.json', async f => { try { openProject(await importBackup(f)); toast('✅ Kahani aa gayi') } catch (e) { toast('⚠️ File nahi khuli: ' + e.message) } })
+  s.append(imp)
+  app.append(s)
+}
+function pickFile(accept, fn) { const i = el('input'); i.type = 'file'; i.accept = accept; i.onchange = () => i.files[0] && fn(i.files[0]); i.click() }
+let wantStory = false
+async function tryFullscreenLandscape() {
+  try { await document.documentElement.requestFullscreen?.() } catch {}
+  try { await screen.orientation?.lock?.('landscape') } catch {}
+}
+function openProject(p, opts = {}) {
+  project = p; syncCounters(p); playT = 0; undoStack = []; redoStack = []; selected = null
+  mode = opts.mode || 'scene'; wantStory = !!opts.story
+  if (!opts.noFullscreen) tryFullscreenLandscape()
+  show(wantStory ? 'story' : 'editor')
+}
+function pushUndo() { undoStack.push(JSON.stringify(stripRuntime(project))); if (undoStack.length > 40) undoStack.shift(); redoStack = [] }
+function stripRuntime(p) { const c = JSON.parse(JSON.stringify(p, (k, v) => k.startsWith('_') ? undefined : v)); delete c.apiKey; return c }
+let autosaveTimer
+function changed(rebuild = true) {
+  project.updated = Date.now()
+  clearTimeout(autosaveTimer); autosaveTimer = setTimeout(() => idb.put('projects', project.id, stripRuntime(project)).catch(() => {}), 600)
+  if (rebuild && screen === 'editor') { rebuildWorld(); renderPanel() }
+}
+let panelHidden = false, menuSel = 'scene'
+function editorScreen(app) {
+  app.append(header(true))
+  const bar = el('div', 'toolbar')
+  const menu = [
+    ['duniya', '🏠 Duniya', () => { mode = 'world'; menuSel = 'duniya'; show('editor') }],
+    ['character', '👤 Character', () => show('studio')],
+    ['kahani', '✨ Kahani AI', () => show('story')],
+    ['chalna', '🚶 Chalna', () => menuClip('move')],
+    ['bolna', '💬 Bolna', () => menuClip('dialogue')],
+    ['katha', '🎙️ Katha', () => menuClip('narration')],
+    ['action', '💃 Action', () => menuClip('action')],
+    ['camera', '🎥 Camera', () => menuClip('camera')],
+    ['mausam', '🌙 Mausam', () => menuClip('env')],
+    ['add', '➕ Add', () => { mode = 'world'; menuSel = 'add'; show('editor'); setTimeout(() => $('#addCard')?.scrollIntoView({ behavior: 'smooth' }), 250) }],
+    ['sound', '🔊 Sound', () => { mode = 'scene'; menuSel = 'sound'; show('editor'); setTimeout(() => $('#soundCard')?.scrollIntoView({ behavior: 'smooth' }), 250) }]
+  ]
+  for (const [k, label, fn] of menu) {
+    const b = el('button', menuSel === k ? 'on' : '', label)
+    b.onclick = () => { panelHidden = false; fn() }
+    bar.append(b)
+  }
+  const undo = el('button', 'ghost', '↩️'); undo.title = 'Undo'; undo.onclick = () => { if (!undoStack.length) return; redoStack.push(JSON.stringify(stripRuntime(project))); project = JSON.parse(undoStack.pop()); syncCounters(project); rebuildWorld(); renderPanel() }
+  const redo = el('button', 'ghost', '↪️'); redo.title = 'Redo'; redo.onclick = () => { if (!redoStack.length) return; undoStack.push(JSON.stringify(stripRuntime(project))); project = JSON.parse(redoStack.pop()); syncCounters(project); rebuildWorld(); renderPanel() }
+  const fs = el('button', 'ghost', '⛶'); fs.title = 'Full screen + landscape'; fs.onclick = tryFullscreenLandscape
+  bar.append(undo, redo, fs); app.append(bar)
+  const wrap = el('div'); wrap.id = 'stageWrap'
+  const stage = el('div'); stage.id = 'stage'
+  const cap = el('div'); cap.id = 'caption'
+  const side = el('div', 'sideBtns')
+  const prev = el('button', 'primary', '▶️ Preview')
+  prev.onclick = () => { mode = 'scene'; if (playT >= totalDur() - 0.05) playT = 0; playing = true; resetAudioCues(); updatePlayBtn() }
+  const exp = el('button', 'green', '📤 Export')
+  exp.onclick = () => { mode = 'scene'; panelHidden = false; show('editor'); setTimeout(() => $('#exportBtn')?.scrollIntoView({ behavior: 'smooth' }), 250) }
+  const hide = el('button', 'ghost', panelHidden ? '⬆️ Panel' : '⬇️ Panel chhupao')
+  hide.onclick = () => { panelHidden = !panelHidden; show('editor') }
+  side.append(prev, exp, hide)
+  const hint = el('div', 'rotateHint', '📱 Behtar dikhega agar phone ghuma kar <b>landscape (leta)</b> kar lo. <button class="ghost" onclick="this.parentElement.remove()">✖</button>')
+  if (innerWidth >= innerHeight) hint.style.display = 'none'
+  wrap.append(stage, cap, side, hint)
+  app.append(wrap)
+  const panel = el('div', 'panel'); panel.id = 'panel'
+  if (panelHidden) panel.style.display = 'none'
+  app.append(panel)
+  initRenderer(stage); rebuildWorld(); renderPanel()
+  if (params.get('t')) seek(parseFloat(params.get('t')))
+}
+function menuClip(type) {
+  mode = 'scene'; menuSel = type; panelHidden = false
+  if (screen !== 'editor') show('editor')
+  setTimeout(() => clipForm(type), 60)
+}
+function initRenderer(stage) {
+  if (renderer) { stage.append(renderer.domElement); resizeRenderer(stage); return }
+  renderer = new THREE.WebGLRenderer({ antialias: settings.quality === 'high', preserveDrawingBuffer: true })
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.5))
+  renderer.shadowMap.enabled = settings.quality === 'high'
+  stage.append(renderer.domElement)
+  scene = new THREE.Scene(); scene.background = new THREE.Color('#87ceeb')
+  camera = new THREE.PerspectiveCamera(52, 1, 0.1, 700)
+  hemi = new THREE.HemisphereLight('#ffffff', '#6a8f5a', 0.95); scene.add(hemi)
+  sun = new THREE.DirectionalLight('#fff3d6', 2.6); sun.position.set(60, 90, 40); sun.castShadow = settings.quality === 'high'; scene.add(sun)
+  // baarish ke boondein (deterministic: seek mein y ghumta hai)
+  const N = 900, pos = new Float32Array(N * 3); let seed = 7
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  for (let i = 0; i < N; i++) { pos[i * 3] = (rnd() - 0.5) * 160; pos[i * 3 + 1] = rnd() * 45; pos[i * 3 + 2] = (rnd() - 0.5) * 160 }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  rainPts = new THREE.Points(geo, new THREE.PointsMaterial({ color: '#bcd7ff', size: 0.55 })); rainPts.visible = false; scene.add(rainPts)
+  resizeRenderer(stage)
+  new ResizeObserver(() => resizeRenderer(stage)).observe(stage)
+  // touch orbit + pinch + tap select
+  const pts = new Map(); let moved = 0, lastPinch = 0
+  const dom = renderer.domElement
+  dom.addEventListener('pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0 })
+  dom.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return
+    const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY])
+    if (pts.size === 1) { const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; moved += Math.abs(dx) + Math.abs(dy); camOrbit.yaw -= dx * 0.008; camOrbit.pitch = Math.max(0.08, Math.min(1.35, camOrbit.pitch + dy * 0.006)); if (!playing) seek(playT) }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (lastPinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
+  })
+  const up = e => { if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
+  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
+  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
+  const loop = now => {
+    requestAnimationFrame(loop)
+    if (screen !== 'editor') return
+    if (playing) {
+      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
+      playT += dt; playDialogueAudio(playT)
+      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
+      seek(playT)
+    } else lastNow = now
+    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
+    renderer.render(scene, camera)
+  }
+  requestAnimationFrame(loop)
+}
+function resizeRenderer(stage) {
+  if (!renderer || !stage.clientWidth) return
+  renderer.setSize(stage.clientWidth, stage.clientHeight)
+  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
+}
+function tapSelect(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
+  const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
+  if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
+}
+function updatePlayBtn() { const b = $('#playBtn'); if (b) b.textContent = playing ? '⏸️ Roko' : '▶️ Chalao' }
+const clipLabel = cl => {
+  const who = cl.char ? (charByCode(cl.char)?.name || cl.char) : ''
+  return { move: `🚶 ${who}: ${cl.from} → ${cl.to}`, action: `${ACTIONS[cl.action] || cl.action} ${who}`, dialogue: `💬 ${who}: “${cl.text}”`, camera: `🎥 Camera: ${{ fix: 'Fix 📌', follow: 'Peeche-peeche', close: 'Paas se', wide: 'Door se', orbit: 'Ghoomta' }[cl.mode] || cl.mode} ${who}`, prop: `🎁 ${who} ke paas: ${cl.prop}`, narration: `🎙️ Katha: “${cl.text}”`, env: `🌤️ Mausam: ${{ day: 'Din ☀️', sunset: 'Shaam 🌇', night: 'Raat 🌙', rain: 'Baarish 🌧️', horror: 'Darawni 👻' }[cl.env] || cl.env}` }[cl.type] || cl.type
+}
+function renderPanel() {
+  const panel = $('#panel'); if (!panel) return
+  panel.innerHTML = ''
+  if (mode === 'world') return worldPanel(panel)
+  // playback
+  const row = el('div', 'row')
+  const play = el('button', 'primary', playing ? '⏸️ Roko' : '▶️ Chalao'); play.id = 'playBtn'
+  play.onclick = () => { if (playT >= totalDur() - 0.05) playT = 0; playing = !playing; resetAudioCues(); updatePlayBtn() }
+  const restart = el('button', '', '⏮️ Shuru'); restart.onclick = () => { playT = 0; seek(0) }
+  const time = el('b', '', ''); time.id = 'timeLabel'; time.style.textAlign = 'center'
+  row.append(play, restart, time); panel.append(row)
+  const range = el('input'); range.type = 'range'; range.min = 0; range.max = totalDur(); range.step = 0.05; range.value = playT; range.id = 'seekRange'
+  range.oninput = () => seek(parseFloat(range.value)); panel.append(range)
+  const nameIn = el('input'); nameIn.value = project.name; nameIn.onchange = () => { project.name = nameIn.value; changed(false) }
+  panel.append(el('label', '', '🎬 Kahani ka naam'), nameIn)
+  // clip jodo
+  panel.append(el('h3', '', '➕ Scene mein jodo (abhi ke time par)'))
+  const g = el('div', 'grid')
+  const addBtn = (label, fn) => { const b = el('button', '', label); b.onclick = fn; g.append(b) }
+  addBtn('🚶 Chalna', () => clipForm('move'))
+  addBtn('💬 Bolna', () => clipForm('dialogue'))
+  addBtn('🎙️ Katha Sunao (Narrator)', () => clipForm('narration'))
+  addBtn('💃 Action', () => clipForm('action'))
+  addBtn('🎥 Camera Fix 📌', () => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: +playT.toFixed(1), dur: 5, mode: 'fix', pos: camera.position.toArray().map(v => +v.toFixed(1)), look: (camera.userData.look || new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) }); changed(); toast('📌 Camera Fix ho gaya — video mein yahin se dikhega') })
+  addBtn('🎥 Camera Style', () => clipForm('camera'))
+  addBtn('🌙 Din/Raat/Baarish', () => clipForm('env'))
+  addBtn('🎁 Saman Haath Mein (Prop)', () => clipForm('prop'))
+  addBtn('📐 Angle Check Karo', () => {
+    const res = framingCheck(playT)
+    const bad = res.filter(x => !x.inFrame || x.blocked)
+    if (!bad.length) return toast('✅ Angle sahi hai — sab frame mein hain, chehra dikh raha hai', 5000)
+    const sug = suggestCamera(playT)
+    toast('⚠️ Angle kharab: ' + bad.map(x => x.name + (!x.inFrame ? ' frame se bahar' : ' deewar ke peeche')).join(', ') + ' — sahi camera laga diya', 6000)
+    if (sug) { pushUndo(); project.clips.push(sug); changed() }
+  })
+  panel.append(g)
+  const form = el('div'); form.id = 'clipForm'; panel.append(form)
+  panel.append(el('h3', '', '🎞️ Timeline (samay ke hisaab se)'))
+  for (const cl of [...project.clips].sort((a, b) => a.start - b.start)) {
+    const r = el('div', 'clip', `<b>${cl.start.toFixed(1)}s · ${esc(clipLabel(cl))}</b>`)
+    const go = el('button', '', '▶️'); go.onclick = () => seek(cl.start + 0.01)
+    const del = el('button', 'red', '🗑️'); del.onclick = () => { pushUndo(); project.clips = project.clips.filter(x => x !== cl); changed() }
+    r.append(go, del); panel.append(r)
+  }
+  // export
+  const ex = el('div', 'card')
+  ex.innerHTML = `<h3>📤 Video Banao (Download)</h3><p><small>Ek hi kahani se Short (9:16) aur Long (16:9) dono ban sakte hain — upar size chuno. Long video phone par bhaari pade to part-wise banao (Kahani AI screen mein parts hain).</small></p>
+    <div class="row"><select id="exAspect"><option value="9:16">📱 Khada 9:16 (Shorts/Reels)</option><option value="16:9">🖥️ Leta 16:9 (YouTube)</option></select>
+    <select id="exRes"><option value="720">720p (tez)</option><option value="1080">1080p (saaf, par dheere — phone garam ho sakta hai ⚠️)</option><option value="360">360p (test)</option></select></div>
+    <label><input type="checkbox" id="exCap" ${settings.captions ? 'checked' : ''} style="width:auto"> 💬 Neeche shabdon wala caption</label>
+    <p><small id="exNote"></small></p><p class="warn">⚠️ Video bante time <b>screen on rakho</b>, tab band ya background gaya to export ruk sakta hai. Long video ho to pehle part-wise banao, poora jodna baad mein.</p><progress id="exProg" value="0" max="1" style="display:none"></progress><div id="exOut"></div>`
+  const eb = el('button', 'primary big', '🎬 Video Banao'); eb.id = 'exportBtn'
+  eb.onclick = async () => {
+    settings.aspect = $('#exAspect').value; settings.res = $('#exRes').value; settings.captions = $('#exCap').checked; saveSettings()
+    eb.disabled = true
+    try { const r = await exportVideo({}); showExportResult(r) } catch (e) { toast('⚠️ Video nahi bana: ' + e.message, 6000) }
+    eb.disabled = false
+  }
+  const cancel = el('button', 'red', '✋ Roko'); cancel.onclick = () => exportCancel = true
+  ex.append(eb, cancel); panel.append(ex)
+  $('#exAspect').value = project.format === 'long' ? '16:9' : settings.aspect; $('#exRes').value = settings.res
+  $('#exNote').textContent = exportSupportNote()
+  const bk = el('div', 'card'); bk.id = 'soundCard'; bk.append(el('h3', '', '🔊 Sound — Music / Backup'))
+  const zip = el('button', '', '📦 Backup ZIP'); zip.onclick = downloadBackup
+  const mus = el('button', '', '🎵 Apni Music Daalo'); mus.onclick = () => pickFile('audio/*', async f => { project.music = { name: f.name, data: await fileToDataUrl(f) }; changed(false); toast('🎵 Music lag gayi: ' + f.name) })
+  bk.append(zip, mus); panel.append(bk)
+  seek(playT)
+}
+function showExportResult(r) {
+  const out = $('#exOut'); if (!out) return
+  out.innerHTML = ''
+  const a = el('a', 'dl', `⬇️ Video Download Karo (${r.kind}, ${(r.blob.size / 1048576).toFixed(1)} MB)`)
+  a.href = URL.createObjectURL(r.blob); a.download = (project.name || 'kahani').replace(/[^\w\- ]/g, '') + '.' + r.ext
+  out.append(a); if (r.note) out.append(el('p', 'warn', r.note))
+  toast('✅ Video taiyaar hai!')
+}
+function selectOf(options, value) { const s = el('select'); for (const [v, l] of options) { const o = el('option', '', esc(l)); o.value = v; s.append(o) } if (value) s.value = value; return s }
+function clipForm(type) {
+  const f = $('#clipForm'); f.innerHTML = ''
+  const card = el('div', 'card'); f.append(card)
+  const charSel = selectOf(project.characters.map(c => [c.code, `${c.code} ${c.name}`]))
+  const placeOpts = [...built.places.values()].map(p => [p.code, `${p.code} — ${p.label}`])
+  const startIn = el('input'); startIn.type = 'number'; startIn.step = 0.5; startIn.value = playT.toFixed(1)
+  card.append(el('label', '', '⏱️ Kab shuru ho (second)'), startIn)
+  const done = cl => { pushUndo(); project.clips.push(cl); changed(); toast('✅ Jud gaya') }
+  if (type === 'move') {
+    const from = selectOf(placeOpts), to = selectOf(placeOpts, placeOpts[1]?.[0])
+    const speed = selectOf([['4', '🐢 Dheere'], ['6', '🚶 Normal'], ['10', '🏃 Bhaag kar']], '6')
+    card.append(el('label', '', '👤 Kaun chalega'), charSel, el('label', '', '📍 Kahan se'), from, el('label', '', '🏁 Kahan tak'), to, el('label', '', 'Speed'), speed)
+    const b = el('button', 'green big', '✅ Chalna Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 5, char: charSel.value, from: from.value, to: to.value, speed: +speed.value }); card.append(b)
+  } else if (type === 'dialogue') {
+    const text = el('textarea'); text.placeholder = 'Yahan bolo kya kehna hai…'; text.rows = 2
+    const face = selectOf(CLASSIC_FACES.map(x => [x, x]), 'smile')
+    const bhaav = selectOf([['khushi', '😊 Khushi'], ['dar', '😱 Dar'], ['gussa', '😡 Gussa'], ['pyaar', '🥰 Pyaar'], ['udaasi', '😢 Udaasi'], ['normal', '😐 Normal']])
+    card.append(el('label', '', '👤 Kaun bolega'), charSel, el('label', '', '💬 Kya bolega'), text, el('label', '', '😀 Chehra'), face, el('label', '', 'Bhaav (awaaz ke liye)'), bhaav)
+    const b = el('button', 'green big', '✅ Bolna Jodo + Awaaz Banao 🎙️')
+    b.onclick = async () => {
+      if (!text.value.trim()) return toast('Pehle kuch likho')
+      const cl = { id: uid('cl'), type, start: +startIn.value, dur: Math.max(2, text.value.length / 9), char: charSel.value, text: text.value.trim(), face: face.value, bhaav: bhaav.value }
+      done(cl); await makeVoice(cl, b)
+    }
+    card.append(b)
+  } else if (type === 'narration') {
+    const text = el('textarea'); text.placeholder = 'Katha ki line likho… jaise: Ek tha Chotu, jo raat ko ghar laut raha tha.'; text.rows = 3
+    const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'].map(v => [v, '🎙️ ' + v]), settings.voice)
+    card.append(el('label', '', '🎙️ Katha ki line (narrator bolega, caption aayega)'), text, el('label', '', 'Narrator ki awaaz'), voice)
