@@ -1,0 +1,737 @@
+    const b = el('button', 'green big', '✅ Katha Jodo + Awaaz Banao 🎙️')
+    b.onclick = async () => {
+      if (!text.value.trim()) return toast('Pehle line likho')
+      const cl = { id: uid('cl'), type, start: +startIn.value, dur: Math.max(2.5, text.value.length / 11), text: text.value.trim(), voice: voice.value }
+      done(cl); await makeVoice(cl, b)
+    }
+    card.append(b)
+  } else if (type === 'action') {
+    const act = selectOf(Object.entries(ACTIONS))
+    card.append(el('label', '', '👤 Kaun'), charSel, el('label', '', 'Action'), act)
+    const b = el('button', 'green big', '✅ Action Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 3, char: charSel.value, action: act.value }); card.append(b)
+  } else if (type === 'camera') {
+    const m = selectOf([['follow', '🎥 Peeche-peeche'], ['close', '😀 Paas se (chehra)'], ['wide', '🏠 Door se (poora)'], ['orbit', '🔄 Ghoomta camera']])
+    card.append(el('label', '', '👤 Kis par camera'), charSel, el('label', '', 'Style'), m)
+    const b = el('button', 'green big', '✅ Camera Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 6, mode: m.value, char: charSel.value }); card.append(b)
+  } else if (type === 'prop') {
+    const pr = selectOf(PROP_NAMES.map(x => [x, '🎁 ' + x]))
+    card.append(el('label', '', '👤 Kiske paas'), charSel, el('label', '', '🎁 Saman'), pr)
+    const b = el('button', 'green big', '✅ Saman Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 4, char: charSel.value, prop: pr.value }); card.append(b)
+  } else if (type === 'env') {
+    const m = selectOf([['day', '☀️ Din'], ['sunset', '🌇 Shaam'], ['night', '🌙 Raat'], ['rain', '🌧️ Baarish'], ['horror', '👻 Darawni raat + dhund']])
+    card.append(el('label', '', 'Mausam'), m)
+    const b = el('button', 'green big', '✅ Mausam Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 15, env: m.value }); card.append(b)
+  }
+  f.scrollIntoView({ behavior: 'smooth' })
+}
+
+function worldPanel(panel) {
+  panel.append(el('p', '', '👆 3D mein kisi cheez ko <b>tap</b> karke chuno, phir neeche se ghumao / bada-chhota / hatao. Ungli ghumane se camera ghoomta hai, do ungli se zoom.'))
+  const addCard = el('div', 'card'); addCard.id = 'addCard'; addCard.append(el('h3', '', '➕ Add — kuch bhi duniya mein rakho'))
+  const g = el('div', 'grid')
+  const add = (label, fn) => { const b = el('button', '', label); b.onclick = fn; g.append(b) }
+  add('🏠 Ghar Jodo', () => { const t = prompt('Ghar ka type likho:\n' + Object.keys(BUILDINGS).join(', '), 'house'); if (!t || !BUILDINGS[t]) return toast('Aisa type nahi hai'); pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 55, -20 - project.houses.length * 8, 0, 3 + project.houses.length * 4); project.houses.push(h); selected = { kind: 'house', code: h.code }; changed() })
+  add('👤 Character Jodo', () => { pushUndo(); const c = charDef(CAST[project.characters.length % CAST.length], 'Naya Dost', project.houses[0] ? project.houses[0].code + '-OUT' : 'P01'); project.characters.push(c); selected = { kind: 'char', code: c.code }; changed() })
+  add('🌳 Ped', () => addObject('tree'))
+  add('🛣️ Sadak', () => addObject('road'))
+  add('💡 Lamp', () => addObject('lamp'))
+  add('📦 Dabba', () => addObject('box'))
+  add('🛋️ Furniture (KayKit)', () => kitPicker(panel))
+  add('📍 Jagah (P) Banao', () => { pushUndo(); const p = { code: nextCode('P'), label: 'Meri jagah', x: Math.round(camOrbit.target.x), z: Math.round(camOrbit.target.z + 14) }; project.places.push(p); changed(); toast('📍 ' + p.code + ' ban gayi — chalne mein chun sakte ho') })
+  add('📥 Apna 3D Model (GLB)', () => pickFile('.glb,.gltf', async f => {
+    if (f.size > 15 * 1048576) toast('⚠️ Model bahut bhaari hai (' + (f.size / 1048576).toFixed(0) + 'MB) — phone dheere ho sakta hai', 6000)
+    pushUndo(); const data = await fileToDataUrl(f); const o = objDef('glb', 10, 20, { data, name: f.name, sizeMB: +(f.size / 1048576).toFixed(1) }); project.objects.push(o); selected = { kind: 'object', code: o.code }; changed()
+    toast(f.size > 8 * 1048576 ? '⚠️ Model project+backup mein save hoga, par backup file bhaari hogi' : '✅ Model project aur backup ZIP mein save hoga')
+  }))
+  add('📚 Library se Chuno', () => show('library'))
+  addCard.append(g); panel.append(addCard)
+  const list = el('div', 'card'); list.append(el('h3', '', '🧩 Duniya ki cheezein (code ke saath)'))
+  const items = [
+    ...project.houses.map(h => ({ kind: 'house', code: h.code, label: `🏠 ${h.code} ${h.type}` })),
+    ...project.characters.map(c => ({ kind: 'char', code: c.code, label: `👤 ${c.code} ${c.name} (${c.preset})` })),
+    ...project.objects.map(o => ({ kind: 'object', code: o.code, label: `📦 ${o.code} ${o.kind}${o.name ? ' ' + o.name : ''}` })),
+    ...[...built.places.values()].map(p => ({ kind: 'place', code: p.code, label: `📍 ${p.code} ${p.label}` }))
+  ]
+  for (const it of items) {
+    const r = el('div', 'clip', `<b>${esc(it.label)}</b>`)
+    const b = el('button', selected?.code === it.code ? 'on' : '', '👆 Chuno')
+    b.onclick = () => { selected = it; const pos = it.kind === 'place' ? placePos(it.code) : null; if (pos) camOrbit.target.set(pos[0], 4, pos[2]); seek(playT); renderPanel() }
+    r.append(b); list.append(r)
+  }
+  panel.append(list)
+  if (selected && selected.kind !== 'place') {
+    const target = selected.kind === 'house' ? project.houses.find(h => h.code === selected.code) : selected.kind === 'char' ? charByCode(selected.code) : project.objects.find(o => o.code === selected.code)
+    if (target) {
+      const c = el('div', 'card'); c.append(el('h3', '', '✏️ Chuna hua: ' + selected.code))
+      const mv = (dx, dz) => { pushUndo(); if (selected.kind === 'char') { const ch = built.chars.get(selected.code); const p = { code: nextCode('P'), label: target.name + ' ki jagah', x: Math.round(ch.root.position.x + dx), z: Math.round(ch.root.position.z + dz) }; project.places.push(p); target.place = p.code } else { target.x += dx; target.z += dz } changed() }
+      const grid = el('div', 'grid')
+      for (const [label, fn] of [['⬅️', () => mv(-4, 0)], ['➡️', () => mv(4, 0)], ['⬆️ Aage', () => mv(0, -4)], ['⬇️ Peeche', () => mv(0, 4)],
+        ['🔄 Ghumao', () => { pushUndo(); target.turn = ((target.turn || target.yaw || 0) + 45) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }],
+        ['➕ Bada', () => { pushUndo(); if (selected.kind === 'char') { target.look = target.look || {}; target.look.scale = (target.look.scale || 1) * 1.15 } else target.scale = (target.scale || 1) * 1.15; changed() }],
+        ['➖ Chhota', () => { pushUndo(); if (selected.kind === 'char') { target.look = target.look || {}; target.look.scale = (target.look.scale || 1) / 1.15 } else target.scale = (target.scale || 1) / 1.15; changed() }],
+        ['📋 Copy', () => { pushUndo(); const copy = JSON.parse(JSON.stringify(target)); copy.code = nextCode(selected.kind === 'house' ? 'H' : selected.kind === 'char' ? 'C' : 'O'); if (copy.x != null) copy.x += 8; if (copy.name) copy.name += ' 2'; (selected.kind === 'house' ? project.houses : selected.kind === 'char' ? project.characters : project.objects).push(copy); selected = { kind: selected.kind, code: copy.code }; changed(); toast('📋 Naya code: ' + copy.code) }],
+        ['🗑️ Hatao', () => { pushUndo(); if (selected.kind === 'house') project.houses = project.houses.filter(h => h !== target); else if (selected.kind === 'char') project.characters = project.characters.filter(x => x !== target); else project.objects = project.objects.filter(o => o !== target); selected = null; changed() }]]) {
+        const b = el('button', '', label); b.onclick = fn; grid.append(b)
+      }
+      c.append(grid); panel.append(c)
+    }
+  }
+  const amb = el('div', 'card'); amb.append(el('h3', '', '🚶 Sadak par aam log'))
+  const ambOn = el('input'); ambOn.type = 'checkbox'; ambOn.style.width = 'auto'; ambOn.checked = !!project.ambient?.on
+  const ambN = selectOf([['2', '2 log (sabse halka)'], ['4', '4 log'], ['6', '6 log'], ['10', '10 log (bhaari ho sakta hai)']], String(project.ambient?.count || 4))
+  const ambBtn = el('button', '', '✅ Lagao')
+  ambBtn.onclick = () => { project.ambient = { on: ambOn.checked, count: +ambN.value }; changed(); toast(project.ambient.on ? '🚶 Log sadak par chalenge' : '🚶 Log band') }
+  const aiBtn = el('button', 'primary big', '✨ AI Madad — Kahani AI kholo')
+  aiBtn.onclick = () => show('story')
+  amb.append(el('label', '', 'Chalein? '), ambOn, el('label', '', 'Kitne?'), ambN, ambBtn)
+  panel.append(amb, aiBtn)
+  const save = el('button', 'green big', '💾 Duniya Save Karo'); save.onclick = async () => { await idb.put('projects', project.id, stripRuntime(project)); toast('✅ Save ho gaya') }
+  panel.append(save)
+  seek(playT)
+}
+function addObject(kind) { pushUndo(); const o = objDef(kind, Math.round(camOrbit.target.x) + 8, Math.round(camOrbit.target.z) + 14); project.objects.push(o); selected = { kind: 'object', code: o.code }; changed() }
+const KITS = [['kaykit-furniture/couch.gltf', '🛋️ Sofa'], ['kaykit-furniture/armchair.gltf', '🪑 Kursi'], ['kaykit-furniture/table_medium.gltf', '🍽️ Mez'], ['kaykit-furniture/bed_single_A.gltf', '🛏️ Bistar'], ['kaykit-furniture/lamp_standing.gltf', '💡 Lamp'], ['kaykit-furniture/shelf_A_big.gltf', '📚 Almari'], ['kaykit-furniture/cactus_medium_A.gltf', '🌵 Cactus'], ['kaykit-restaurant/food_burger.gltf', '🍔 Burger'], ['kaykit-restaurant/crate.gltf', '📦 Peti']]
+function kitPicker(panel) {
+  const c = el('div', 'card'); c.append(el('h3', '', '🛋️ Furniture chuno (ek-ek karke load hota hai)'))
+  const g = el('div', 'grid')
+  for (const [file, label] of KITS) { const b = el('button', '', label); b.onclick = () => { pushUndo(); const o = objDef('kit', Math.round(camOrbit.target.x) + 6, Math.round(camOrbit.target.z) + 12, { file, name: label }); project.objects.push(o); selected = { kind: 'object', code: o.code }; changed() }; g.append(b) }
+  c.append(g); panel.prepend(c); c.scrollIntoView()
+}
+function studioScreen(app) {
+  app.append(header(true))
+  const s = el('div', 'screen'); app.append(s)
+  s.append(el('h2', '', '👤 Character Studio'))
+  if (!project.characters.length) { s.append(el('p', 'warn', 'Pehle kahani kholo ya character jodo.')); return }
+  let cur = project.characters[0]
+  const sel = selectOf(project.characters.map(c => [c.code, `${c.code} ${c.name}`]))
+  const form = el('div')
+  const render = () => {
+    cur = charByCode(sel.value); cur.look = cur.look || {}
+    form.innerHTML = ''
+    const name = el('input'); name.value = cur.name
+    const preset = selectOf(CAST.map(x => [x, x]), cur.preset)
+    const swabhav = el('input'); swabhav.value = cur.swabhav || ''; swabhav.placeholder = 'Jaise: darpok, mazedaar, gussail'
+    const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr', 'Sulafat', 'Achird'].map(v => [v, '🎙️ ' + v]), cur.voice)
+    const face = selectOf(CLASSIC_FACES.map(x => [x, x]), cur.look.face || 'neutral')
+    const hair = selectOf(HAIR_STYLES.map(x => [x, x]), cur.look.hairStyle || 'swept')
+    const wear = selectOf(WEARABLES.map(x => [x, x])); wear.multiple = true; wear.size = 6; [...wear.options].forEach(o => o.selected = (cur.look.wear || []).includes(o.value))
+    const body = selectOf(Object.keys(BODIES).map(x => [x, x]), cur.look.body || 'normal')
+    const topKind = selectOf(TOP_KINDS.map(x => [x, x]), cur.look.topKind || 'tee')
+    const pantsKind = selectOf(PANTS_KINDS.map(x => [x, x]), cur.look.pantsKind || 'jeans')
+    const col = (label, key, def) => { const i = el('input'); i.type = 'color'; i.value = cur.look[key] || def; form.append(el('label', '', label), i); return i }
+    form.append(el('label', '', 'Naam'), name, el('label', '', 'Ready-made look'), preset, el('label', '', 'Swabhav (AI kahani ke liye)'), swabhav, el('label', '', 'Awaaz'), voice, el('label', '', '😀 Chehra'), face, el('label', '', '💇 Baal'), hair, el('label', '', '🧍 Body'), body, el('label', '', '👕 Upar ke kapde'), topKind, el('label', '', '👖 Neeche ke kapde'), pantsKind, el('label', '', '🎩 Pehnawa / accessory (kai chun sakte ho)'), wear)
+    const skin = col('🎨 Rang (skin)', 'skin', '#f2c9a1'), top = col('👕 Shirt ka rang', 'topColor', '#2f7de8'), pants = col('👖 Pant ka rang', 'pantsColor', '#2b3f8f'), hairC = col('💇 Baal ka rang', 'hairColor', '#231d1c')
+    const size = el('input'); size.type = 'range'; size.min = 0.5; size.max = 1.8; size.step = 0.05; size.value = cur.look.scale || 1
+    form.append(el('label', '', '📏 Size (chhota — bada)'), size)
+    const shirt = el('button', '', '🖼️ Shirt par apni photo lagao')
+    shirt.onclick = () => pickFile('image/*', async f => { cur.look.shirtImg = await fileToDataUrl(f); toast('🖼️ Photo lag gayi — editor mein dekho') })
+    const save = el('button', 'green big', '✅ Save Karo aur Editor Mein Dekho')
+    save.onclick = () => {
+      pushUndo(); cur.name = name.value; cur.preset = preset.value; cur.swabhav = swabhav.value; cur.voice = voice.value
+      Object.assign(cur.look, { face: face.value, hairStyle: hair.value, wear: [...wear.selectedOptions].map(o => o.value), body: body.value, topKind: topKind.value, pantsKind: pantsKind.value, skin: skin.value, topColor: top.value, pantsColor: pants.value, hairColor: hairC.value, scale: +size.value })
+      changed(false); mode = 'scene'; show('editor')
+    }
+    const copy = el('button', '', '📋 Is character ki copy banao')
+    copy.onclick = () => { pushUndo(); const c = JSON.parse(JSON.stringify(cur)); c.code = nextCode('C'); c.name += ' 2'; project.characters.push(c); changed(false); show('studio'); toast('📋 Naya code ' + c.code) }
+    const aiBox = el('div', 'card')
+    const aiText = el('input'); aiText.placeholder = 'Jaise: Lal cape wala bhoot daadu'
+    const aiBtn = el('button', 'primary big', '✨ AI se Character Design Karo')
+    const aiOut = el('div')
+    aiBtn.onclick = async () => {
+      if (!aiText.value.trim()) return toast('Pehle likho kaisa character chahiye')
+      aiBtn.disabled = true; aiOut.innerHTML = '<p>⏳ Gemini design bana raha hai…</p>'
+      try {
+        const txt = await geminiText(`Ek blocky character design karo SIRF in maujood parts se. presets=${CAST.join(',')} faces=${CLASSIC_FACES.join(',')} hairStyles=${HAIR_STYLES.join(',')} wearables=${WEARABLES.join(',')} bodies=${Object.keys(BODIES).join(',')} topKinds=${TOP_KINDS.join(',')} pantsKinds=${PANTS_KINDS.join(',')}
+MAANG: ${aiText.value}
+Sirf JSON: {"preset":"ghost kid","name":"Bhoot Daadu","swabhav":"darawna par mazedaar","look":{"face":"scared","hairStyle":"swept","hairColor":"#eeeeee","skin":"#dfe8dd","topKind":"suit","topColor":"#aa1122","pantsKind":"plain","pantsColor":"#222222","body":"normal","scale":1.1,"wear":[]},"nahiBanSakta":"jo cheez library mein nahi hai wo yahan saaf likho, warna khaali"}`)
+        const d = JSON.parse(txt.replace(/^```json?|```$/gm, ''))
+        const bad = []
+        if (!CAST.includes(d.preset)) bad.push('preset ' + d.preset)
+        const L = d.look || {}
+        if (L.face && !CLASSIC_FACES.includes(L.face)) bad.push('chehra ' + L.face)
+        if (L.hairStyle && !HAIR_STYLES.includes(L.hairStyle)) bad.push('baal ' + L.hairStyle)
+        if (L.topKind && !TOP_KINDS.includes(L.topKind)) bad.push('kapde ' + L.topKind)
+        if (L.pantsKind && !PANTS_KINDS.includes(L.pantsKind)) bad.push('pant ' + L.pantsKind)
+        L.wear = (L.wear || []).filter(w => WEARABLES.includes(w))
+        aiOut.innerHTML = `<p>👤 <b>${esc(d.name || '')}</b> (${esc(d.preset || '')}) — ${esc(d.swabhav || '')}</p>` +
+          (d.nahiBanSakta ? `<p class="warn">⚠️ Ye nahi ban sakta: ${esc(d.nahiBanSakta)}</p>` : '') +
+          (bad.length ? `<p class="warn">⚠️ Library mein nahi hai, chhod diya: ${esc(bad.join(', '))}</p>` : '')
+        const applyD = el('button', 'green big', '✅ Ye Design Lagao (preview editor mein)')
+        applyD.onclick = () => { pushUndo(); if (CAST.includes(d.preset)) cur.preset = d.preset; if (d.name) cur.name = d.name; if (d.swabhav) cur.swabhav = d.swabhav; cur.look = { ...cur.look, ...L }; changed(false); mode = 'world'; show('editor'); toast('👤 Design lag gaya — pasand na aaye to Studio mein badlo') }
+        aiOut.append(applyD)
+      } catch (e) { aiOut.innerHTML = ''; aiOut.append(el('p', 'warn', '⚠️ ' + e.message)) }
+      aiBtn.disabled = false
+    }
+    aiBox.append(el('h3', '', '✨ AI se Character Banao'), el('label', '', 'Kaisa character chahiye?'), aiText, aiBtn, aiOut)
+    form.append(aiBox, shirt, save, copy)
+  }
+  sel.onchange = render
+  s.append(el('label', '', 'Kaun sa character?'), sel, form); render()
+}
+function libraryScreen(app) {
+  app.append(header(true))
+  const s = el('div', 'screen'); app.append(s)
+  s.append(el('h2', '', '📚 Library — sab kuch yahan hai'))
+  const search = el('input'); search.placeholder = '🔍 Khojo… (naam likho)'
+  const body = el('div'); s.append(search, body)
+  const ensureProject = () => { if (!project.houses.length) project = newProject() }
+  const section = (title, items) => {
+    const q = search.value.trim().toLowerCase()
+    const list = items.filter(([label]) => !q || label.toLowerCase().includes(q)).slice(0, 80)
+    if (!list.length) return
+    body.append(el('h3', '', title + ` (${items.length})`))
+    const g = el('div', 'grid')
+    for (const [label, fn] of list) { const b = el('button', '', label); b.onclick = fn; g.append(b) }
+    body.append(g)
+  }
+  const render = () => {
+    body.innerHTML = ''
+    section('👤 Ready-made Character', CAST.map(name => ['👤<br>' + esc(name), () => { ensureProject(); pushUndo(); const c = charDef(name, name, project.houses[0].code + '-OUT'); project.characters.push(c); changed(false); mode = 'world'; show('editor'); toast('✅ ' + c.code + ' jud gaya') }]))
+    section('🏠 Ghar / Jagah', Object.keys(BUILDINGS).map(t => ['🏠<br>' + esc(t), () => { pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 60, -30, 0, 4 + project.houses.length * 3); project.houses.push(h); changed(false); mode = 'world'; show('editor') }]))
+    section('🛋️ Kamre (Room)', roomKinds().map(k => ['🛋️<br>' + esc(k), () => { ensureProject(); pushUndo(); project.objects.push(objDef('room', 0, 26, { room: k, name: k })); changed(false); mode = 'world'; show('editor') }]))
+    section('🎁 Saman / Props (haath mein)', PROP_NAMES.map(n => ['🎁<br>' + esc(n), () => { ensureProject(); pushUndo(); project.clips.push({ id: uid('cl'), type: 'prop', start: +playT.toFixed(1), dur: 5, char: project.characters[0]?.code, prop: n }); changed(false); mode = 'scene'; show('editor'); toast('🎁 ' + n + ' jud gaya') }]))
+    section('🎭 Actions / Emotes', Object.entries(ACTIONS).map(([k, label]) => [label, () => { ensureProject(); pushUndo(); project.clips.push({ id: uid('cl'), type: 'action', start: +playT.toFixed(1), dur: 3, char: project.characters[0]?.code, action: k }); changed(false); mode = 'scene'; show('editor') }]))
+    const kits = Object.entries(KIT_INDEX)
+    section('🪑 Furniture Models (KayKit CC0, ek-ek load)', kits.map(([id, m]) => ['🪑<br>' + esc(m.title || id), () => { ensureProject(); pushUndo(); project.objects.push(objDef('kit', 8, 18, { file: m.file.replace('/kits/', ''), name: m.title })); changed(false); mode = 'world'; show('editor') }]))
+    if (!kits.length) body.append(el('p', '', '🪑 Furniture list load ho rahi hai… ek pal ruko, phir khojo.'))
+    section('😀 Chehre / 💇 Baal / 🎩 Pehnawa', [...CLASSIC_FACES.map(f => ['😀 ' + f, () => toast('Chehra Character Studio mein lagao 👤')]), ...HAIR_STYLES.map(h => ['💇 ' + h, () => toast('Baal Character Studio mein lagao 👤')]), ...WEARABLES.map(w => ['🎩 ' + w, () => toast('Pehnawa Character Studio mein lagao 👤')])])
+  }
+  search.oninput = render; render()
+  if (!Object.keys(KIT_INDEX).length) setTimeout(render, 1200)
+}
+async function settingsScreen(app) {
+  app.append(header(true))
+  const s = el('div', 'screen'); app.append(s)
+  s.append(el('h2', '', '⚙️ Settings'))
+  const key = el('input'); key.type = 'password'; key.value = settings.apiKey; key.placeholder = 'Gemini API key yahan daalo'
+  const storyM = el('input'); storyM.value = settings.storyModel
+  const ttsM = el('input'); ttsM.value = settings.ttsModel
+  const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'].map(v => [v, '🎙️ ' + v]), settings.voice)
+  const quality = selectOf([['low', '📱 Halki (A23 ke liye sahi)'], ['high', '✨ Bhaari / saaf (dheere chal sakta hai)']], settings.quality)
+  s.append(el('p', 'warn', '🔑 Awaaz aur AI kahani ke liye <b>apni Gemini chabi (API key)</b> chahiye. Chabi sirf is phone mein rehti hai — backup/video mein kabhi nahi jaati. Bina chabi ke bhi video banega, bas awaaz nahi hogi. Free chabi par limit hoti hai, zyada use par ruk sakti hai (429).'),
+    el('label', '', '🔑 Gemini API Key'), key, el('label', '', '✨ Kahani wala model'), storyM, el('label', '', '🎙️ Awaaz wala model'), ttsM,
+    el('label', '', '🎙️ Katha sunane wale ki awaaz'), voice, el('label', '', 'Quality'), quality)
+  const save = el('button', 'green big', '✅ Save Karo')
+  save.onclick = () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); saveSettings(); toast('✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.5)); renderer.shadowMap.enabled = settings.quality === 'high' } }
+  s.append(save)
+  const capBox = el('div', 'card'); capBox.id = 'capBox'; capBox.innerHTML = '<h3>📱 Is phone par video kaisa banega?</h3>' + capabilityHTML()
+  s.append(capBox)
+  const about = el('div', 'card')
+  about.innerHTML = `<h3>ℹ️ ${APP_NAME} ke baare mein</h3><p>Character aur ghar ka code MIT license wala hai. Furniture KayKit (CC0) hai.</p><pre style="white-space:pre-wrap;font-size:12px" id="lic">License load ho raha hai…</pre>`
+  s.append(about)
+  fetch('LICENSE').then(r => r.text()).then(t => { const e = $('#lic'); if (e) e.textContent = t }).catch(() => {})
+}
+function fileToDataUrl(f) { return new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f) }) }
+
+// ---------- Awaaz: Gemini TTS + apni recording + lip-sync ----------
+const hashStr = async s => { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 24) }
+function pcmToWav(pcm, rate = 24000) {
+  const buf = new ArrayBuffer(44 + pcm.byteLength), v = new DataView(buf)
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)) }
+  ws(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); ws(8, 'WAVEfmt '); v.setUint32(16, 16, true)
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true)
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); ws(36, 'data'); v.setUint32(40, pcm.byteLength, true)
+  new Uint8Array(buf, 44).set(new Uint8Array(pcm)); return new Blob([buf], { type: 'audio/wav' })
+}
+async function audioPeaks(blob) {
+  try {
+    const ctx = new OfflineAudioContext(1, 1, 24000), buf = await ctx.decodeAudioData(await blob.arrayBuffer())
+    const d = buf.getChannelData(0), peaks = [], per = Math.floor(buf.sampleRate / 12)
+    for (let i = 0; i < d.length; i += per) { let m = 0; for (let j = i; j < Math.min(d.length, i + per); j += 40) m = Math.max(m, Math.abs(d[j])); peaks.push(Math.min(1, m * 1.4)) }
+    return { peaks, dur: buf.duration }
+  } catch { return { peaks: null, dur: 0 } }
+}
+async function makeVoice(cl, btn) {
+  if (!settings.apiKey) { toast('🔑 Awaaz ke liye Settings mein apni Gemini chabi daalo. Bina chabi video banega, awaaz nahi hogi.', 6000); return false }
+  const who = cl.type === 'narration' ? null : charByCode(cl.char), voice = cl.voice || who?.voice || settings.voice
+  const prompt = cl.type === 'narration'
+    ? `Hindi katha sunane wale ki saaf, dheemi awaaz mein bolo: ${cl.text}`
+    : `Hindi mein ${cl.bhaav || 'normal'} bhaav ke saath bolo: ${cl.text}`
+  const id = await hashStr(settings.ttsModel + voice + prompt)
+  const cached = await idb.get('audio', id).catch(() => null)
+  if (cached) { cl.audioId = id; const { peaks, dur } = await audioPeaks(cached); cl._peaks = peaks; if (dur) cl.dur = cl.type === 'narration' ? dur + 0.25 : Math.max(cl.dur, dur + 0.2); changed(false); renderPanel(); toast('🎙️ Awaaz mil gayi (save wali)'); return true }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Awaaz ban rahi hai…' }
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${settings.ttsModel}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } })
+    })
+    if (!r.ok) throw new Error(r.status === 429 ? 'Limit khatm ho gayi (429) — thodi der baad phir try karo' : 'Gemini ne mana kiya (' + r.status + ') — chabi check karo')
+    const j = await r.json(), b64 = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData?.data
+    if (!b64) throw new Error('Awaaz nahi aayi — phir try karo')
+    const pcm = Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer
+    const wav = pcmToWav(pcm)
+    await idb.put('audio', id, wav); cl.audioId = id
+    const { peaks, dur } = await audioPeaks(wav); cl._peaks = peaks; if (dur) cl.dur = cl.type === 'narration' ? dur + 0.25 : Math.max(cl.dur, dur + 0.2)
+    changed(false); renderPanel(); toast('✅ Awaaz ban gayi! ▶️ Chalao dabakar suno'); return true
+  } catch (e) { toast('⚠️ ' + e.message, 7000); return false }
+  finally { if (btn) { btn.disabled = false; btn.textContent = '🔁 Awaaz phir banao' } }
+}
+let audioCtx, playedCues = new Set()
+function resetAudioCues() { playedCues = new Set(project.clips.filter(c => c.type === 'dialogue' && c.start < playT - 0.1).map(c => c.id)) }
+async function playDialogueAudio(t) {
+  for (const cl of project.clips) {
+    if (!['dialogue','narration'].includes(cl.type) || !cl.audioId || playedCues.has(cl.id) || t < cl.start || t > cl.start + 0.4) continue
+    playedCues.add(cl.id)
+    const blob = await idb.get('audio', cl.audioId).catch(() => null); if (!blob) continue
+    audioCtx ??= new AudioContext()
+    const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer()).catch(() => null); if (!buf) continue
+    const src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(audioCtx.destination); src.start()
+    if (!cl._peaks) cl._peaks = (await audioPeaks(blob)).peaks
+  }
+}
+// procedural sfx (koi copyrighted audio nahi)
+function sfxBuffer(ctx, kind, dur = 0.5) {
+  const b = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate), d = b.getChannelData(0)
+  for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate
+    if (kind === 'door') d[i] = Math.sin(2 * Math.PI * (140 - t * 90) * t) * Math.exp(-t * 6) * 0.5
+    else if (kind === 'step') d[i] = (Math.random() * 2 - 1) * Math.exp(-t * 30) * 0.25
+    else if (kind === 'scream') d[i] = Math.sin(2 * Math.PI * (900 + Math.sin(t * 30) * 300) * t) * Math.sin(Math.PI * t / dur) * 0.3
+    else d[i] = Math.sin(2 * Math.PI * 520 * t) * Math.exp(-t * 8) * 0.3 }
+  return b
+}
+
+// ---------- Gemini kahani / duniya ----------
+function autoSummary() {
+  const lines = []
+  for (const cl of [...project.clips].sort((a, b) => a.start - b.start)) {
+    if (cl.type === 'narration') lines.push(`Katha: "${cl.text}"`)
+    else if (cl.type === 'dialogue') lines.push(`${charByCode(cl.char)?.name || cl.char} ne kaha: "${cl.text}"`)
+    else if (cl.type === 'move') lines.push(`${charByCode(cl.char)?.name || cl.char} ${cl.from} se ${cl.to} gaya`)
+    else if (cl.type === 'env') lines.push(`Mausam: ${cl.env}`)
+  }
+  return lines.join('. ').slice(0, 1200)
+}
+function lastPositions() {
+  const pos = {}
+  for (const c of project.characters) pos[c.code] = c.place
+  for (const cl of [...project.clips].sort((a, b) => a.start - b.start)) if (cl.type === 'move') pos[cl.char] = cl.to
+  return pos
+}
+function memoryForGemini() {
+  return { pichliKahaniSummary: project.summary || autoSummary(), aakhriPositions: lastPositions(), parts: (project.parts || []).map(p => ({ title: p.title, state: p.state })) }
+}
+function worldJSON() {
+  return {
+    houses: project.houses.map(h => ({ code: h.code, type: h.type, x: h.x, z: h.z, rooms: [...built.places.values()].filter(p => p.house === h.code).map(p => ({ code: p.code, name: p.label })) })),
+    characters: project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, swabhav: c.swabhav, place: c.place, voice: c.voice })),
+    objects: project.objects.map(o => ({ code: o.code, kind: o.kind, x: o.x, z: o.z })),
+    places: [...built.places.keys()], yaad: memoryForGemini(), format: project.format || 'short',
+    catalog: { presets: CAST, faces: CLASSIC_FACES, hairStyles: HAIR_STYLES, wearablesByCategory: WEAR, bodies: Object.keys(BODIES), bodyShapes: BODY_SHAPES, topKinds: TOP_KINDS, pantsKinds: PANTS_KINDS, houseTypes: Object.keys(BUILDINGS), roomKinds: roomKinds(), props: PROP_NAMES, emotes: EMOTE_NAMES, actions: Object.keys(ACTIONS), gestures: GESTURE_NAMES, loops: LOOP_NAMES, kitModels: Object.entries(KIT_INDEX).map(([id, m]) => ({ id, title: m.title, file: m.file.replace('/kits/', '') })) }
+  }
+}
+async function geminiText(prompt) {
+  if (!settings.apiKey) throw new Error('Pehle Settings mein apni Gemini chabi daalo 🔑')
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${settings.storyModel}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } })
+  })
+  if (!r.ok) throw new Error(r.status === 429 ? 'Limit khatm (429) — thodi der baad try karo' : 'Gemini error ' + r.status)
+  const j = await r.json(); return j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || ''
+}
+function validatePlan(clips) {
+  const errs = [], chars = new Set(project.characters.map(c => c.code)), places = new Set(built.places.keys())
+  for (const cl of clips) {
+    if (cl.char && !chars.has(cl.char)) errs.push('Galat character code: ' + cl.char)
+    if (cl.from && !places.has(cl.from)) errs.push('Galat jagah: ' + cl.from)
+    if (cl.to && !places.has(cl.to)) errs.push('Galat jagah: ' + cl.to)
+    if (!['move', 'dialogue', 'action', 'camera', 'env', 'prop', 'narration'].includes(cl.type)) errs.push('Galat type: ' + cl.type)
+    if (cl.type === 'prop' && !PROP_NAMES.includes(cl.prop)) errs.push('Galat prop: ' + cl.prop)
+    if (cl.type === 'action' && cl.action !== 'custom' && !ACTIONS[cl.action]) errs.push('Galat action: ' + cl.action)
+  }
+  return errs
+}
+function fixOverlap(houses) {
+  // ghar ek dusre par na chadhein: paas wale ko grid par hatao
+  const placed = []
+  for (const h of houses) {
+    let guard = 0
+    while (placed.some(q => Math.abs(q.x - h.x) < 62 && Math.abs(q.z - h.z) < 52) && guard++ < 40) { h.x += 64; if (h.x > 160) { h.x = -128; h.z += 56 } }
+    placed.push(h)
+  }
+  return houses
+}
+function storyScreen(app) {
+  app.append(header(true))
+  const s = el('div', 'screen'); app.append(s)
+  s.append(el('h2', '', '✨ Kahani AI (Gemini) — Script + Prompt'))
+  if (!settings.apiKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
+  const script = el('textarea'); script.rows = 6; script.placeholder = '📜 SCRIPT — kahani ke shabd yahan likho (Gemini inhe badlega nahi). Jaise:\nEk tha Chotu. Raat ko wo ghar aaya. Andar se awaaz aayi. Mummy boli, khana taiyaar hai.'
+  const promptBox = el('textarea'); promptBox.rows = 3; promptBox.placeholder = '🎬 PROMPT — kaise dikhana hai (chaaho to khaali chhodo). Jaise: darawni raat, camera paas se, aakhir mein hasi.'
+  const out = el('div')
+  let planClips = null
+  const renderPlan = () => {
+    out.innerHTML = '<h3>📋 Plan — pehle dekho, badlo, phir lagao</h3>'
+    planClips.forEach((c, i) => {
+      const r = el('div', 'clip')
+      const label = el('b', '', `${c.start}s · ${clipLabel(c)}`)
+      const editT = el('button', '', '✏️ Shabd')
+      editT.onclick = () => { if (c.text == null) return toast('Is clip mein shabd nahi hain'); const v = prompt('Line badlo (tumhare shabd hi rahenge):', c.text); if (v != null) { c.text = v; renderPlan() } }
+      const redo = el('button', '', '🔁 Phir banao')
+      redo.onclick = async () => {
+        redo.disabled = true
+        try {
+          const txt = await geminiText(`DUNIYA: ${JSON.stringify(worldJSON())}\nSCRIPT: ${script.value}\nPROMPT: ${promptBox.value}\nSirf ye ek clip dobara behtar banao, baaki plan waisa hi hai. Purana clip: ${JSON.stringify(c)}\nSirf JSON do: {"clip":{...}} — sirf maujood codes, script ke shabd mat badlo.`)
+          const nc = JSON.parse(txt.replace(/^```json?|```$/gm, '')).clip
+          const errs = validatePlan([nc]); if (errs.length) throw new Error(errs.join(', '))
+          planClips[i] = { ...nc, id: c.id }; renderPlan(); toast('🔁 Sirf ye scene dobara bana')
+        } catch (e) { toast('⚠️ ' + e.message, 6000) }
+        redo.disabled = false
+      }
+      const del = el('button', 'red', '🗑️')
+      del.onclick = () => { planClips.splice(i, 1); renderPlan() }
+      r.append(label, editT, redo, del); out.append(r)
+    })
+    const apply = el('button', 'green big', '✅ Ye Scene Lagao (purane hatenge)')
+    apply.onclick = async () => { pushUndo(); project.clips = planClips.map(c => ({ id: uid('cl'), dur: 4, ...c })); if (project.parts?.[0]) project.parts[0].state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Scene lag gaye aur save ho gaye — ▶️ Chalao') }
+    const append = el('button', '', '➕ Aakhir mein jodo (agla part)')
+    append.onclick = async () => { pushUndo(); const off = totalDur(); project.clips.push(...planClips.map(c => ({ id: uid('cl'), dur: 4, ...c, start: c.start + off }))); const pend = (project.parts || []).find(x => x.state === 'pending'); if (pend) pend.state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Agla part jud gaya aur save ho gaya') }
+    const voices = el('button', 'primary big', '🎙️ Saari Awaazein Banao (narrator + dialogue)')
+    voices.onclick = async () => {
+      voices.disabled = true; let ok = 0, fail = 0
+      for (const c of project.clips) if (['dialogue', 'narration'].includes(c.type) && c.text && !c.audioId) { (await makeVoice(c, null)) ? ok++ : fail++ }
+      voices.disabled = false; toast(`🎙️ Awaazein: ${ok} bani${fail ? ', ' + fail + ' nahi bani (limit/chabi check karo)' : ''}`, 6000)
+    }
+    out.append(apply, append, voices)
+  }
+  const btn = el('button', 'primary big', '✨ Script + Prompt se Scene Banao')
+  btn.onclick = async () => {
+    if (!script.value.trim() && !promptBox.value.trim()) return toast('Script ya Prompt, kuch to likho')
+    btn.disabled = true; out.innerHTML = '<p>⏳ Gemini soch raha hai…</p>'
+    try {
+      let prompt = `Tum ek 3D kahani video ke director ho. Neeche duniya ka JSON hai — SIRF inhi codes ka use karo, naya code mat banao.
+DUNIYA: ${JSON.stringify(worldJSON())}
+SCRIPT (kahani ke shabd — inhe BILKUL mat badlo, har line ko narration ya dialogue clip mein waisa ka waisa rakho): ${script.value || '(script nahi hai, prompt se kahani banao)'}
+PROMPT (kaise dikhana hai): ${promptBox.value || '(koi khaas hidayat nahi)'}
+Kaam: script ko 1-2 second ke chhote hisson mein baanto. Har hisse mein character ko sahi jagah par khada/bithao (move clip se wahan bhejo, phir dialogue/action), sahi jagah, action aur camera jodo. Camera aisa rakho ki bolne wale ka chehra frame mein saaf dikhe, deewar beech mein na aaye. Katha wali line = "narration" clip, character ki boli = "dialogue" clip.
+Sirf JSON do: {"clips":[{"type":"env|move|dialogue|narration|action|camera|prop","start":0,"dur":4,"char":"C01","from":"H01-OUT","to":"H01-R1","text":"script ki line waisi ki waisi","face":"happy","bhaav":"khushi","action":"wave","mode":"follow","env":"day","prop":"crown"}]}
+Samay (start) badhte kram mein, clips ek ke baad ek bina khaali gap ke. Har scene par camera clip do.`
+      let clips = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const txt = await geminiText(prompt)
+        clips = (JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || [])
+        const errs = validatePlan(clips)
+        if (!errs.length) break
+        if (attempt === 2) throw new Error('Gemini ne galat code diye: ' + errs.join(', '))
+        prompt += `\nGALTIYAN theek karo: ${errs.join('; ')}. Sirf sahi JSON do.`
+      }
+      planClips = clips; renderPlan()
+    } catch (e) { out.innerHTML = ''; out.append(el('p', 'warn', '⚠️ ' + e.message)) }
+    btn.disabled = false
+  }
+  const edit = el('input'); edit.placeholder = 'Chhota badlav: jaise "scene 3 mein raat karo"'
+  const editBtn = el('button', '', '✏️ Ye Badlav Karo')
+  editBtn.onclick = async () => {
+    editBtn.disabled = true
+    try {
+      const txt = await geminiText(`DUNIYA: ${JSON.stringify(worldJSON())}\nABHI KE CLIPS: ${JSON.stringify(stripRuntime(project).clips)}\nBADLAV: ${edit.value}\nSirf badle hue clips ka JSON do: {"clips":[...poori nayi list...]}. Sirf maujood codes use karo.`)
+      const clips = JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || []
+      const errs = validatePlan(clips); if (errs.length) throw new Error(errs.join(', '))
+      pushUndo(); project.clips = clips.map(c => ({ id: uid('cl'), dur: 4, ...c })); changed(false); mode = 'scene'; show('editor'); toast('✅ Badlav ho gaya')
+    } catch (e) { toast('⚠️ ' + e.message, 6000) }
+    editBtn.disabled = false
+  }
+  const worldBtn = el('button', 'big', '🌍 Step 1: Gemini se Poori Duniya Banao (ghar/character/saman)')
+  worldBtn.onclick = async () => {
+    worldBtn.disabled = true; out.innerHTML = '<p>⏳ Gemini duniya bana raha hai…</p>'
+    try {
+      let prompt = `Ek 3D kahani ki poori duniya banao. SIRF in library types se:
+houseTypes=${Object.keys(BUILDINGS).join(',')}
+presets=${CAST.join(',')}
+objects=tree,road,lamp,box
+SCRIPT: ${script.value || promptBox.value || 'ek parivaar ka ghar'}
+PROMPT: ${promptBox.value}
+Niyam: ghar ek dusre se kam se kam 64 door rakho (x/z mein), sadak gharo ke saamne (z bada), har character ka naam aur swabhav do, character kis ghar mein rehta hai wo "home" mein ghar ka number (1,2,3...) likho.
+Sirf JSON: {"houses":[{"type":"house","x":-40,"z":-20}],"characters":[{"preset":"kid","name":"Chotu","swabhav":"khush","home":1}],"objects":[{"kind":"tree","x":-24,"z":16}]}`
+      let w = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const txt = await geminiText(prompt)
+        w = JSON.parse(txt.replace(/^```json?|```$/gm, ''))
+        const errs = []
+        for (const h of w.houses || []) if (!BUILDINGS[h.type]) errs.push('Galat ghar type: ' + h.type)
+        for (const c of w.characters || []) if (!CAST.includes(c.preset)) errs.push('Galat character preset: ' + c.preset)
+        for (const o of w.objects || []) if (!['tree', 'road', 'lamp', 'box'].includes(o.kind)) errs.push('Galat saman: ' + o.kind)
+        if (!errs.length) break
+        if (attempt === 2) throw new Error('Gemini ne galat type diye: ' + errs.join(', '))
+        prompt += `\nGALTIYAN theek karo: ${errs.join('; ')}. Sirf sahi JSON do.`
+      }
+      const houses = fixOverlap((w.houses || []).map(h => ({ type: h.type, x: h.x || 0, z: h.z || 0 })))
+      out.innerHTML = '<h3>🌍 Duniya ka plan — dekho, phir lagao</h3>' +
+        houses.map((h, i) => `<div class="clip"><b>🏠 H0${i + 1} ${esc(h.type)} (${h.x}, ${h.z})</b></div>`).join('') +
+        (w.characters || []).map((c, i) => `<div class="clip"><b>👤 C0${i + 1} ${esc(c.name || c.preset)} (${esc(c.preset)}) — ghar H0${c.home || 1}</b></div>`).join('') +
+        (w.objects || []).map(o => `<div class="clip"><b>📦 ${esc(o.kind)} (${o.x}, ${o.z})</b></div>`).join('')
+      const applyW = el('button', 'green big', '✅ Ye Duniya Lagao, phir Step 2: Scene Banao')
+      applyW.onclick = () => {
+        pushUndo(); counter = { C: 0, H: 0, O: 0, P: 0 }
+        project.houses = houses.map((h, i) => houseDef(h.type, h.x, h.z, 0, 5 + i * 4))
+        project.objects = (w.objects || []).map(o => objDef(o.kind, o.x || 0, o.z ?? 16))
+        project.characters = (w.characters || []).map(c => {
+          const home = project.houses[Math.min(project.houses.length - 1, Math.max(0, (c.home || 1) - 1))]
+          return charDef(c.preset, c.name || c.preset, home ? home.code + '-OUT' : 'P01', { swabhav: c.swabhav || '', home: home?.code })
+        })
+        changed(false); toast('🌍 Duniya lag gayi, codes mil gaye — ab upar wala button dabakar scene banao (Step 2)', 7000)
+        out.innerHTML = '<p class="warn">✅ Duniya lag gayi. Ab <b>✨ Script + Prompt se Scene Banao</b> dabao — Gemini inhi codes (C01, H01…) se scene banayega.</p>'
+      }
+      out.append(applyW)
+    } catch (e) { out.innerHTML = ''; out.append(el('p', 'warn', '⚠️ ' + e.message)) }
+    worldBtn.disabled = false
+  }
+  const partsBox = el('div', 'card')
+  const renderParts = () => {
+    partsBox.innerHTML = `<h3>📚 Parts / Chapters (${project.format === 'long' ? 'Long 16:9' : 'Short 9:16'})</h3><p><small>Har part bante hi save ho jata hai. Gemini limit khatm ho ya phone band ho — bana hua kaam nahi khoyega, wahi se resume karo.</small></p>`
+    ;(project.parts || []).forEach(pt => {
+      const r = el('div', 'clip', `<b>${esc(pt.title)} — ${{ pending: '⏳ baaki hai', bana: '✅ bana', awaaz: '🎙️ awaaz bani' }[pt.state] || pt.state}</b>`)
+      const st = selectOf([['pending', '⏳ Baaki'], ['bana', '✅ Bana'], ['awaaz', '🎙️ Awaaz bani']], pt.state)
+      st.onchange = async () => { pt.state = st.value; changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); renderParts() }
+      r.append(st); partsBox.append(r)
+    })
+    const addPart = el('button', '', '➕ Agla Part Jodo')
+    addPart.onclick = async () => { project.parts = project.parts || []; project.parts.push({ id: uid('part_'), title: 'Part ' + (project.parts.length + 1), state: 'pending' }); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); renderParts() }
+    partsBox.append(addPart)
+  }
+  renderParts()
+  const sumBox = el('div', 'card')
+  const sumText = el('textarea'); sumText.rows = 4; sumText.value = project.summary || autoSummary()
+  const sumSave = el('button', 'green', '💾 Summary Save Karo')
+  sumSave.onclick = async () => { project.summary = sumText.value; changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); toast('✅ Summary save') }
+  const sumAuto = el('button', '', '🔄 App se Summary Banao (bina Gemini)')
+  sumAuto.onclick = () => { sumText.value = autoSummary() }
+  sumBox.append(el('h3', '', '🧠 Kahani ki Yaad (Summary)'), sumText, sumSave, sumAuto)
+  const aiJson = el('div', 'card')
+  const jsonBox = el('textarea'); jsonBox.rows = 6
+  const jsonShow = el('button', '', '👁️ Project JSON Dekho')
+  jsonShow.onclick = () => { jsonBox.value = JSON.stringify(stripRuntime(project), null, 1) }
+  const jsonLoad = el('button', 'green', '📥 Ye JSON Lagao (AI/Muse ke liye)')
+  jsonLoad.onclick = () => {
+    try {
+      const p = JSON.parse(jsonBox.value)
+      const errs = validateProject(p); if (errs.length) throw new Error(errs.join(', '))
+      pushUndo(); openProject(p, { noFullscreen: true }); toast('✅ JSON se project lag gaya')
+    } catch (e) { toast('⚠️ JSON galat hai: ' + e.message, 7000) }
+  }
+  const jsonCopy = el('button', '', '📋 JSON Copy Karo')
+  jsonCopy.onclick = async () => { jsonBox.value = JSON.stringify(stripRuntime(project)); try { await navigator.clipboard.writeText(jsonBox.value); toast('📋 Copy ho gaya') } catch { jsonBox.select(); toast('Copy ke liye lamba dabao') } }
+  aiJson.append(el('h3', '', '🤖 AI / Muse ke liye — Project JSON'), el('p', '', '<small>Insaan bhi, AI bhi: poora project ek JSON hai (codes C01/H01, clips, camera). JSON badal kar lagao, ya copy karke Muse ko do. Format README mein samjhaya hai.</small>'), jsonBox, jsonShow, jsonCopy, jsonLoad)
+  s.append(el('label', '', '📜 Script (kahani ke shabd)'), script, el('label', '', '🎬 Prompt (kaise dikhana hai)'), promptBox, worldBtn, btn, out, partsBox, sumBox, aiJson, el('h3', '', '✏️ Chhota badlav'), edit, editBtn)
+}
+
+// ---------- Backup ZIP (API key kabhi nahi) ----------
+async function makeBackupZip() {
+  const clean = stripRuntime(project)
+  const json = JSON.stringify(clean, null, 1)
+  if (settings.apiKey && json.includes(settings.apiKey)) throw new Error('Chabi backup mein ja rahi thi — rok diya!')
+  const zip = new JSZip(); zip.file('kahani.json', json)
+  for (const cl of project.clips) if (cl.audioId) { const b = await idb.get('audio', cl.audioId).catch(() => null); if (b) zip.file('audio/' + cl.audioId + '.wav', b) }
+  return zip.generateAsync({ type: 'blob' })
+}
+async function downloadBackup() {
+  try { const blob = await makeBackupZip(); const a = el('a'); a.href = URL.createObjectURL(blob); a.download = (project.name || 'kahani') + '-backup.zip'; a.click(); toast('📦 Backup ban gaya (chabi ismein nahi hai 🔒)') }
+  catch (e) { toast('⚠️ ' + e.message) }
+}
+async function importBackup(f) {
+  if (f.name.endsWith('.json')) return JSON.parse(await f.text())
+  const zip = await JSZip.loadAsync(f)
+  const p = JSON.parse(await zip.file('kahani.json').async('string'))
+  for (const name of Object.keys(zip.files)) if (name.startsWith('audio/')) await idb.put('audio', name.slice(6, -4), await zip.file(name).async('blob'))
+  return p
+}
+
+// ---------- Video export ----------
+let exportCancel = false
+let capability = { checked: false, mp4: false, aac: false, recorder: [] }
+async function checkCapability() {
+  try {
+    if ('VideoEncoder' in window) capability.mp4 = !!(await VideoEncoder.isConfigSupported({ codec: 'avc1.640028', width: 720, height: 1280, bitrate: 6e6, framerate: 30 }).catch(() => null))?.supported
+    if ('AudioEncoder' in window) capability.aac = !!(await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 }).catch(() => null))?.supported
+    capability.recorder = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm'].filter(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m))
+  } catch {}
+  capability.checked = true
+  const note = $('#exNote'); if (note) note.textContent = exportSupportNote()
+  const cap = $('#capBox'); if (cap) cap.innerHTML = capabilityHTML()
+  return capability
+}
+const capabilityHTML = () => !capability.checked ? '⏳ Phone ki taakat check ho rahi hai…' :
+  (capability.mp4 ? '✅ <b>Is phone par MP4 banega</b> (H.264)' : '⚠️ <b>Is phone par MP4 nahi banega — WebM banega</b> (YouTube/Reels par chal jata hai)') +
+  '<br>' + (capability.aac ? '✅ Awaaz AAC mein MP4 ke andar jayegi' : 'ℹ️ AAC awaaz encoder nahi hai — MP4 bina awaaz ke ban sakta hai, WebM mein awaaz jayegi') +
+  '<br><small>MediaRecorder: ' + (capability.recorder.join(', ') || 'nahi hai') + '</small>'
+checkCapability()
+function exportSupportNote() { return capability.checked ? capabilityHTML().replace(/<[^>]+>/g, '') : '⏳ Phone ki taakat check ho rahi hai…' }
+async function mixAudio(dur) {
+  const ctx = new OfflineAudioContext(2, Math.ceil(44100 * dur), 44100)
+  let any = false
+  for (const cl of project.clips) {
+    if (['dialogue','narration'].includes(cl.type) && cl.audioId) {
+      const blob = await idb.get('audio', cl.audioId).catch(() => null); if (!blob) continue
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer()).catch(() => null); if (!buf) continue
+      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start(cl.start); any = true
+    }
+    if (cl.type === 'move') { const src = ctx.createBufferSource(); src.buffer = sfxBuffer(ctx, 'door', 0.6); const g = ctx.createGain(); g.gain.value = 0.35; src.connect(g).connect(ctx.destination); src.start(cl.start + 0.4); any = true }
+    if (cl.type === 'action' && cl.action === 'scared') { const src = ctx.createBufferSource(); src.buffer = sfxBuffer(ctx, 'scream', 0.9); src.connect(ctx.destination); src.start(cl.start); any = true }
+  }
+  if (project.music?.data) {
+    const blob = await (await fetch(project.music.data)).blob()
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer()).catch(() => null)
+    if (buf) { const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; const g = ctx.createGain(); g.gain.value = 0.32; src.connect(g).connect(ctx.destination); src.start(0); any = true }
+  }
+  return { buffer: await ctx.startRendering(), any }
+}
+async function exportVideo(opts = {}) {
+  exportCancel = false
+  let wakeLock = null
+  try { wakeLock = await navigator.wakeLock?.request('screen') } catch {}
+  try { return await exportVideoInner(opts) } finally { try { await wakeLock?.release() } catch {} }
+}
+async function exportVideoInner(opts = {}) {
+  const aspect = opts.aspect || settings.aspect, res = +(opts.res || settings.res)
+  const dur = opts.dur || totalDur(), fps = opts.fps || 30
+  const [W, H] = aspect === '9:16' ? [Math.round(res * 9 / 16 / 2) * 2, res] : [res, Math.round(res * 9 / 16 / 2) * 2]
+  const prog = $('#exProg'); if (prog) { prog.style.display = 'block'; prog.value = 0 }
+  const stage = $('#stage'), oldSize = [stage.clientWidth, stage.clientHeight]
+  renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix()
+  const comp = document.createElement('canvas'); comp.width = W; comp.height = H
+  const cx = comp.getContext('2d')
+  const drawFrame = t => {
+    const caption = seek(t, true)
+    renderer.render(scene, camera)
+    cx.drawImage(renderer.domElement, 0, 0, W, H)
+    if (settings.captions && caption) {
+      cx.font = `800 ${Math.round(H * 0.038)}px system-ui`; cx.textAlign = 'center'
+      const words = caption.split(' '), lines = []; let line = ''
+      for (const w of words) { if (cx.measureText(line + ' ' + w).width > W * 0.88) { lines.push(line); line = w } else line = line ? line + ' ' + w : w }
+      lines.push(line)
+      lines.forEach((l, i) => { const y = H - (lines.length - i) * H * 0.05 - 14; cx.lineWidth = 7; cx.strokeStyle = 'rgba(0,0,0,.85)'; cx.strokeText(l, W / 2, y); cx.fillStyle = '#fff'; cx.fillText(l, W / 2, y) })
+    }
+  }
+  try {
+    if ('VideoEncoder' in window && !opts.forceWebm) {
+      const conf = { codec: 'avc1.640028', width: W, height: H, bitrate: res >= 1080 ? 11e6 : 6.5e6, framerate: fps }
+      const support = await VideoEncoder.isConfigSupported(conf).catch(() => null)
+      if (support?.supported) return await exportMp4({ W, H, fps, dur, drawFrame, comp, prog })
+    }
+    return await exportWebm({ W, H, fps, dur, drawFrame, comp, prog })
+  } finally {
+    renderer.setSize(oldSize[0], oldSize[1], false); camera.aspect = oldSize[0] / oldSize[1]; camera.updateProjectionMatrix()
+    if (prog) prog.style.display = 'none'
+    seek(playT)
+  }
+}
+async function exportMp4({ W, H, fps, dur, drawFrame, comp, prog }) {
+  const { buffer: audioBuf, any } = await mixAudio(dur)
+  let audioConf = null
+  if (any && 'AudioEncoder' in window) {
+    const c = { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 }
+    if ((await AudioEncoder.isConfigSupported(c).catch(() => null))?.supported) audioConf = c
+  }
+  const chunks = []
+  const muxer = new Muxer({ target: new StreamTarget({ chunked: true, onData: (data, position) => chunks.push({ data: data.slice(), position }) }), video: { codec: 'avc', width: W, height: H }, ...(audioConf ? { audio: { codec: 'aac', sampleRate: 44100, numberOfChannels: 2 } } : {}), fastStart: 'in-memory' })
+  let encErr = null
+  const venc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => encErr = e })
+  venc.configure({ codec: 'avc1.640028', width: W, height: H, bitrate: Math.max(H, W) >= 1080 ? 11e6 : 6.5e6, framerate: fps })
+  const frames = Math.ceil(dur * fps)
+  for (let i = 0; i < frames; i++) {
+    if (exportCancel) { venc.close(); throw new Error('Tumne roka ✋') }
+    drawFrame(i / fps)
+    const frame = new VideoFrame(comp, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) })
+    venc.encode(frame, { keyFrame: i % (fps * 2) === 0 }); frame.close()
+    if (venc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 10))
+    if (prog) prog.value = (i / frames) * 0.9
+    if (i % 12 === 0) await new Promise(r => setTimeout(r, 0))
+  }
+  await venc.flush(); venc.close()
+  if (encErr) throw encErr
+  if (audioConf) {
+    const aenc = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: e => encErr = e })
+    aenc.configure(audioConf)
+    const ch0 = audioBuf.getChannelData(0), ch1 = audioBuf.getChannelData(1), step = 1024
+    for (let off = 0; off < ch0.length; off += step) {
+      const n = Math.min(step, ch0.length - off), data = new Float32Array(n * 2)
+      data.set(ch0.subarray(off, off + n), 0); data.set(ch1.subarray(off, off + n), n)
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: 44100, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(off / 44100 * 1e6), data })
+      aenc.encode(ad); ad.close()
+    }
+    await aenc.flush(); aenc.close(); if (encErr) throw encErr
+  }
+  muxer.finalize()
+  if (prog) prog.value = 1
+  chunks.sort((a, b) => a.position - b.position)
+  return { blob: new Blob(chunks.map(c => c.data), { type: 'video/mp4' }), kind: 'MP4', ext: 'mp4', driftSec: Math.abs(audioBuf.duration - dur), note: any && !audioConf ? 'ℹ️ Is browser mein AAC awaaz encoder nahi mila — video bina awaaz ke bana hai.' : '' }
+}
+async function exportWebm({ fps, dur, drawFrame, comp, prog }) {
+  const mime = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m))
+  if (!mime) throw new Error('Is browser mein video banana support nahi hai')
+  const stream = comp.captureStream(fps)
+  // awaaz: dialogue + music realtime
+  try {
+    audioCtx ??= new AudioContext()
+    const dest = audioCtx.createMediaStreamDestination()
+    for (const cl of project.clips) if (['dialogue','narration'].includes(cl.type) && cl.audioId) {
+      const blob = await idb.get('audio', cl.audioId).catch(() => null); if (!blob) continue
+      const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer()).catch(() => null); if (!buf) continue
+      const src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(dest); src.start(audioCtx.currentTime + cl.start)
+    }
+    dest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr))
+  } catch {}
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 }), chunks = []
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data)
+  const done = new Promise(ok => rec.onstop = ok)
+  rec.start(250)
+  const t0 = performance.now()
+  await new Promise((ok, no) => {
+    const tick = () => {
+      if (exportCancel) return no(new Error('Tumne roka ✋'))
+      const t = (performance.now() - t0) / 1000
+      drawFrame(Math.min(t, dur)); if (prog) prog.value = t / dur
+      if (t >= dur) ok(); else requestAnimationFrame(tick)
+    }; tick()
+  }).catch(e => { rec.stop(); throw e })
+  rec.stop(); await done
+  const isMp4 = mime.startsWith('video/mp4')
+  return { blob: new Blob(chunks, { type: mime }), kind: isMp4 ? 'MP4' : 'WebM', ext: isMp4 ? 'mp4' : 'webm', note: isMp4 ? '' : 'ℹ️ Ye WebM video hai (MP4 encoder nahi mila). YouTube/Reels par chal jata hai.' }
+}
+
+function validateProject(p) {
+  const errs = []
+  if (!p || typeof p !== 'object') return ['project object nahi hai']
+  for (const k of ['houses', 'characters', 'objects', 'clips']) if (!Array.isArray(p[k])) errs.push(k + ' list nahi hai')
+  if (errs.length) return errs
+  for (const h of p.houses) if (!BUILDINGS[h.type]) errs.push('Galat ghar type: ' + h.type)
+  for (const c of p.characters) if (!CAST.includes(c.preset)) errs.push('Galat character preset: ' + c.preset)
+  for (const cl of p.clips) if (!['move', 'dialogue', 'narration', 'action', 'camera', 'env', 'prop'].includes(cl.type)) errs.push('Galat clip type: ' + cl.type)
+  return errs
+}
+// ---------- Muse / AI ke liye API (browser console ya doosra AI use kare) ----------
+window.BlockyStory = {
+  version: 2,
+  loadProject: p => { const errs = validateProject(p); if (errs.length) throw new Error(errs.join(', ')); openProject(JSON.parse(JSON.stringify(p)), { noFullscreen: true }); return true },
+  getProject: () => stripRuntime(project),
+  seek: t => seek(t, true),
+  play: () => { playing = true; resetAudioCues() },
+  pause: () => { playing = false },
+  totalDur,
+  places: () => [...built.places.keys()],
+  framingCheck, suggestCamera,
+  addClip: cl => { pushUndo(); project.clips.push({ id: uid('cl'), ...cl }); changed(); return validatePlan([cl]) },
+  setCamera: cl => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: playT, dur: 6, ...cl }); changed() },
+  exportVideo: opts => exportVideo(opts || {}),
+  catalog: () => worldJSON().catalog,
+  templates: () => ['demo', 'mohalla', 'school', 'horror', 'shehar', ...Object.keys(READY)],
+  loadTemplate: k => openProject(templateProject(k), { noFullscreen: true })
+}
+// ---------- Boot + test hooks ----------
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {})
+window.__BVS = { capability: () => capability, checkCapability,
+  seek, exportVideo, makeBackupZip, getProject: () => stripRuntime(project), places: () => [...built.places.keys()],
+  loadDemo: () => openProject(demoProject()), totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '' }),
+  setKeyForTest: k => { settings.apiKey = k },
+  zipHasKey: async () => { const b = await makeBackupZip(); const z = await JSZip.loadAsync(b); const j = await z.file('kahani.json').async('string'); return settings.apiKey ? j.includes(settings.apiKey) : false },
+  saveReload: async () => { await idb.put('projects', project.id, stripRuntime(project)); const back = await idb.get('projects', project.id); return back?.name === project.name && back.clips.length === project.clips.length }
+}
+const startScreen = params.get('screen')
+if (params.get('project')) {
+  try { const raw = params.get('project'); const json = raw.trim().startsWith('{') ? raw : atob(raw); window.BlockyStory.loadProject(JSON.parse(json)) } catch (e) { console.warn('project URL load fail', e); show('home') }
+} else if (params.get('projectUrl')) {
+  fetch(params.get('projectUrl')).then(r => r.json()).then(p => window.BlockyStory.loadProject(p)).catch(() => show('home'))
+} else
+if (params.get('demo') === '1' || startScreen === 'editor') { project = demoProject(); if (params.get('mode')) mode = params.get('mode'); show('editor') }
+else if (startScreen) show(startScreen)
+else show('home')
