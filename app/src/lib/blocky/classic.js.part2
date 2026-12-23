@@ -1,0 +1,422 @@
+      const top = [], bot = []; for (let i = 0; i <= 10; i++) { const x = -0.28 + (i / 10) * 0.56, sag = -0.05 * (1 - (x / 0.28) ** 2); top.push([x, -0.22 + sag]); bot.push([x, -0.34 + sag * 1.6]) }
+      P.poly(top.concat(bot.slice().reverse()), INK); P.poly(top.map(([x, y]) => [x * 0.9, y - 0.012]).concat(top.slice().reverse().map(([x, y]) => [x * 0.9, y - 0.06])), WHITE); break }
+    case 'blank': break
+    case 'dizzy': both((s) => { P.line([[s * E - 0.07, EY + 0.07], [s * E + 0.07, EY - 0.07]], 0.026, INK); P.line([[s * E - 0.07, EY - 0.07], [s * E + 0.07, EY + 0.07]], 0.026, INK) }); P.ellipse(0, -0.33, 0.07, 0.06, INK); break
+    default: eyes(); mouthLine(0.11, -0.31) // neutral
+  }
+  if (talk && LIPSYNC.has(name)) drawTalk(P, talk)
+}
+/** The whole head wrap: skin with the face in the middle, scaled up from decal size without smoothing. */
+const HAPPY_FACES = new Set(['smile', 'happy', 'grin', 'cute', 'love', 'laugh', 'epic', 'star', 'cat', 'shine', 'xd', 'buck', 'lash', 'tongue', 'wink'])
+const SAD_FACES = new Set(['sad', 'cry', 'tear', 'worried', 'sweat', 'frown', 'shy'])
+/** Face-pack pieces drawn only in white strokes (normal/happy eyes and mouths) vanish on pale skin: on a light face they
+ * are drawn in dark ink instead. Pieces that mix white and black (scared eyes, teeth with an outline) stay as they are. */
+function inked(FP, n, skin) {
+  const img = FP.img[n], c = new T.Color(skin), light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 0.55; if (!light) return img
+  const W = (FP.white ??= {}); if (W[n] === undefined) { const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const x = cv.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, cv.width, cv.height).data; let op = 0, wh = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { op++; if (Math.min(d[i], d[i + 1], d[i + 2]) > 200) wh++ } W[n] = op && wh / op > 0.8 ? (() => { x.globalCompositeOperation = 'source-in'; x.fillStyle = '#1c1c22'; x.fillRect(0, 0, cv.width, cv.height); return cv })() : null }
+  return W[n] ?? img
+}
+function faceTexture(skin, name, talk, fx = {}) {
+  const FP = globalThis.FK_FACEPACK, pair = !FP?.pack?.faces?.[name] && FP?.cat && isPair(name, FP.cat) ? resolvePair(name, FP.cat, fx.seed ?? 0) : null, set = pair && !pair.error ? [pair.eyes, pair.mouth, pair.decal] : FP?.pack?.faces?.[name]   // v3.8: "Eyes+mouth[+decal]" pairs (facepair.js)
+  if (set) return canvas(FACE_W, FACE_H, (g, w, h) => {   // the face pack: eyes + mouth (+ blush or tears) drawn over the skin
+    g.fillStyle = skin; g.fillRect(0, 0, w, h)
+    if (fx.stubble) { const r = rng(11); for (let i = 0; i < 2600; i++) { const x = (r() - 0.5) * 0.7, y = -0.18 - r() * 0.4; g.fillStyle = `rgba(30,22,18,${0.16 + r() * 0.22})`; g.fillRect(w / 2 + x * w / (2 * Math.PI * HEAD_R), h / 2 - y * h / HEAD_H, 3, 3) } }
+    let [eyes, mouth, over] = set
+    const eyeCat = FP.cat ? Object.values(FP.cat.eyes).find((e) => e.file === eyes) : null, mouthMood = pair?.mood ?? (FP.cat ? Object.values(FP.cat.mouths).find((m) => m.file === mouth)?.mood : null)
+    if (fx.blink && !/Closed|Happy|sleep|Blink/i.test(eyes ?? '')) { const b = eyeCat?.blink ?? 'eyes-ClosedEyes.png'; if (FP.img[b]) eyes = b }   // a blink, with the face's own closed eyes (an angry face blinks angry)
+    if (talk && mouth !== null) { const L = (FP.cat && mouthMood ? talkFor(FP.cat, mouthMood) : null) ?? FP.pack.talk[HAPPY_FACES.has(name) ? 'happy' : SAD_FACES.has(name) ? 'sad' : 'neutral'];   /* talking in the face's mood: angry people talk angry */ mouth = talk.level <= 1 ? L[0] : talk.shape === 'wide' ? L[2] : talk.shape === 'round' ? L[3] : L[1] }
+    const fw = (w / (2 * Math.PI * HEAD_R)) * 1.2, x0 = w / 2 - fw / 2   // the decal covers the front 1.2 x 1.2 studs of the head
+    for (const n of [eyes, mouth, over]) if (n && FP.img[n]) g.drawImage(inked(FP, n, skin), x0, 0, fw, h)
+    if (fx.freckles) { const r = rng(7); g.fillStyle = 'rgba(150,92,60,0.85)'; for (const s of [-1, 1]) for (let i = 0; i < 7; i++) { g.beginPath(); g.arc(w / 2 + s * (0.16 + r() * 0.15) * w / (2 * Math.PI * HEAD_R), h / 2 + (0.08 + r() * 0.1) * h / HEAD_H, 4, 0, 7); g.fill() } }
+  })
+  const P = pixelPad(); drawFace(P, name, talk)
+  const ink = [40, 28, 24], freckle = [150, 92, 60]
+  if (fx.lashes) for (const s of [-1, 1]) for (const k of [-1, 0, 1]) P.line([[s * 0.165 + k * 0.04, 0.23], [s * 0.165 + k * 0.06 + s * 0.02, 0.29]], 0.012, ink)   // lashes over each eye
+  if (fx.freckles) { const r = rng(7); for (const s of [-1, 1]) for (let i = 0; i < 7; i++) P.ellipse(s * (0.16 + r() * 0.16), -0.08 - r() * 0.1, 0.013, 0.013, freckle) }   // freckles across the cheeks
+  const small = document.createElement('canvas'); small.width = P.w; small.height = P.h
+  small.getContext('2d').putImageData(new ImageData(P.data, P.w, P.h), 0, 0)
+  return canvas(FACE_W, FACE_H, (g, w, h) => { g.fillStyle = skin; g.fillRect(0, 0, w, h)
+    if (fx.stubble) { const r = rng(11), sx = w / P.w * DPX, sy = h / P.h * DPX, cx = w / 2, cy = h / 2   // stubble: a shadow of tiny dark dots over the jaw and the upper lip
+      for (let i = 0; i < 2600; i++) { const x = (r() - 0.5) * 0.74, y = -0.17 - r() * 0.42; if (Math.abs(x) > 0.36 - (y + 0.17) * -0.3) continue; g.fillStyle = `rgba(30,22,18,${0.18 + r() * 0.25})`; g.fillRect(cx + x * sx, cy - y * sy, 3, 3) } }
+    g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, w, h) })
+}
+/** The classic head: a cylinder with rounded top and bottom edges. */
+function headGeometry() {
+  const r = HEAD_R, h = HEAD_H, c = 0.2, pts = [new T.Vector2(0, -h / 2)]
+  for (let i = 0; i <= 8; i++) { const a = -Math.PI / 2 + (i / 8) * (Math.PI / 2); pts.push(new T.Vector2(r - c + Math.cos(a) * c, -h / 2 + c + Math.sin(a) * c)) }
+  for (let i = 0; i <= 8; i++) { const a = (i / 8) * (Math.PI / 2); pts.push(new T.Vector2(r - c + Math.cos(a) * c, h / 2 - c + Math.sin(a) * c)) }
+  pts.push(new T.Vector2(0, h / 2))
+  const g = new T.LatheGeometry(pts, 56), pos = g.attributes.position, uv = g.attributes.uv
+  for (let i = 0; i < pos.count; i++) uv.setY(i, (pos.getY(i) + h / 2) / h) // the picture maps straight by height
+  g.computeVertexNormals()
+  return g
+}
+
+// ---------- hair: a sculpted cap plus locks, with a strand texture ----------
+/** A point on the head: polar angle from the top, angle around (0 = the face, 180 = the back), distance out from the scalp. */
+const onHead = (polar, around, out = 0) => { const a = D(polar), b = D(around), r = 0.63 + out; return new T.Vector3(Math.sin(a) * Math.sin(b) * r, Math.cos(a) * r * 0.97 + 0.02, Math.sin(a) * Math.cos(b) * r) }
+/** Hair styles. Angles are degrees from the top of the head; front / side / back are how far down the hairline goes. */
+const HAIR = {
+  //         hairline: front side back | lock tips | thickness | quiff: lift, where (deg around, 0 = front) | combed to the side | locks across | groove depth
+  swept: { front: 50, side: 104, back: 112, tips: 9, thick: 0.075, quiff: 0.23, quiffAt: -14, sweep: 0.35, clumps: 10, relief: 1, wave: 1, down: 128 },
+  messy: { front: 56, side: 104, back: 114, tips: 16, thick: 0.1, quiff: 0.16, quiffAt: 8, sweep: -0.2, clumps: 12, relief: 1.4, wave: 2.2, down: 132 },
+  long: { panel: true, front: 50, side: 116, back: 124, tips: 8, thick: 0.08, quiff: 0.1, quiffAt: 0, sweep: 0.2, clumps: 11, relief: 0.9, wave: 1.2, down: 134 },
+  bun: { front: 54, side: 100, back: 104, tips: 5, thick: 0.06, quiff: 0.04, quiffAt: 0, sweep: 0, clumps: 10, relief: 0.8, wave: 0.6, down: 122 },
+  buzz: { front: 58, side: 100, back: 110, tips: 2, thick: 0.012, quiff: 0, quiffAt: 0, sweep: 0, clumps: 26, relief: 0.15, wave: 0.2, down: 120 },
+  slick: { front: 44, side: 102, back: 114, tips: 3, thick: 0.07, quiff: 0.2, quiffAt: 0, sweep: 0, clumps: 18, relief: 0.45, wave: 0.25, down: 124 },
+  afro: { front: 52, side: 104, back: 118, tips: 3, thick: 0.44, quiff: 0.12, quiffAt: 0, sweep: 0, clumps: 22, relief: 1.2, wave: 3, down: 126 },
+  bob: { front: 36, side: 120, back: 128, tips: 6, thick: 0.13, quiff: 0.16, quiffAt: 35, sweep: 0.6, clumps: 9, relief: 0.7, wave: 0.6, down: 142 },
+  spiky: { front: 50, side: 100, back: 112, tips: 10, thick: 0.06, quiff: 0.1, quiffAt: 0, sweep: 0, clumps: 14, relief: 1, wave: 1, down: 122 },
+  mohawk: { front: 70, side: 96, back: 106, tips: 2, thick: 0.008, quiff: 0, quiffAt: 0, sweep: 0, clumps: 26, relief: 0.1, wave: 0.2, down: 116 },
+  ponytail: { front: 52, side: 100, back: 106, tips: 5, thick: 0.06, quiff: 0.06, quiffAt: 0, sweep: 0.1, clumps: 10, relief: 0.8, wave: 0.6, down: 122 },
+  pigtails: { front: 44, side: 100, back: 106, tips: 6, thick: 0.06, quiff: 0.04, quiffAt: 0, sweep: 0, clumps: 10, relief: 0.8, wave: 0.6, down: 122 },
+  wolf: { front: 30, side: 112, back: 150, tips: 14, thick: 0.17, quiff: 0.12, quiffAt: 10, sweep: 0.25, clumps: 9, relief: 1.6, wave: 1.8, down: 150 },   // a fluffy layered wolf cut / mullet
+  fluffy: { front: 28, side: 110, back: 124, tips: 10, thick: 0.22, quiff: 0.2, quiffAt: 0, sweep: 0, clumps: 11, relief: 1.4, wave: 1.4, down: 128 },   // big curtains with a middle part
+  manbun: { front: 44, side: 102, back: 110, tips: 3, thick: 0.07, quiff: 0.12, quiffAt: 0, sweep: 0, clumps: 18, relief: 0.5, wave: 0.4, down: 122 },
+  curlymop: { front: 34, side: 108, back: 118, tips: 8, thick: 0.18, quiff: 0.14, quiffAt: 0, sweep: 0, clumps: 16, relief: 1.8, wave: 3.2, down: 128 },
+  curly: { front: 52, side: 106, back: 116, tips: 8, thick: 0.14, quiff: 0.1, quiffAt: 0, sweep: 0, clumps: 16, relief: 1.6, wave: 3, down: 128 },
+  emo: { front: 40, side: 108, back: 118, tips: 12, thick: 0.1, quiff: 0.12, quiffAt: -30, sweep: 0.9, clumps: 11, relief: 1.2, wave: 1.4, down: 130 },
+}
+/** Every hair style name (plus 'none' and 'bald'). */
+export const HAIR_STYLES = [...Object.keys(HAIR), 'none', 'bald']
+/**
+ * hair: { style: 'swept' | 'messy' | 'long' | 'bun' | 'none', color, seed? }
+ * One solid shape wrapped over the head, like sculpted game hair: combed locks run from the front hairline over the
+ * crown to the back, rounded on top with sharp grooves between them; the hairline ends in pointed lock tips; grooves
+ * are shaded darker. It closes onto the scalp at the hairline, so no skin shows through.
+ */
+function buildHair(hair) {
+  const g = new T.Group()
+  if (!hair || hair.style === 'none' || hair.style === 'bald') return g
+  const st = HAIR[hair.style] ?? HAIR.swept, r = rng(hair.seed ?? 7), base = new T.Color(hair.color ?? '#6a5444'), ph0 = r() * 6
+  const NT = 120, NP = 260, pos = [], col = [], idx = []
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  // the head's surface along a direction: a boxy rounded shape, 0.62 out and 0.6 up
+  const headR = (th) => 1 / (Math.abs(Math.sin(th) / 0.62) ** 5 + Math.abs(Math.cos(th) / 0.6) ** 5) ** 0.2
+  const sw = st.sweep, cw = Math.cos(D(38)), sw2 = Math.sin(D(38)) // the whorl sits 38 degrees behind the top
+  /** The hair at one direction: where the hairline is there, and the surface point and shade. */
+  const at = (th, ph) => {
+    const d = [Math.sin(th) * Math.sin(ph), Math.cos(th), Math.sin(th) * Math.cos(ph)]
+    // the locks radiate from a whorl at the back of the crown: forward over the top, down the sides, down the back
+    const az = Math.atan2(d[0], d[2] * cw + d[1] * sw2) + sw, fromWhorl = Math.acos(Math.max(-1, Math.min(1, d[1] * cw - d[2] * sw2)))
+    const wob = st.wave * (0.05 * Math.sin(fromWhorl * 4 + az * 3 + ph0) + 0.025 * Math.sin(fromWhorl * 9 + az * 7 + ph0 * 2))
+    const calm = sm(D(6), D(32), fromWhorl) // no grooves right at the whorl, where the locks would pinch together
+    const lockN = 1 - calm * (1 - Math.abs(Math.sin((az + wob) * st.clumps * 0.5 + ph0))), fine = Math.abs(Math.sin((az + wob) * st.clumps * 1.7 + 1.3))
+    const aph = Math.abs(ph)
+    const line = D(st.front) + (D(st.side) - D(st.front)) * sm(D(30), D(60), aph) + (D(st.back) - D(st.side)) * sm(D(105), D(150), aph)
+    const edge = Math.min(D(st.down) - 0.03, line + D(st.tips) * lockN ** 1.6) // a lock's middle reaches lower than the grooves beside it: pointed tips
+    const fade = sm(0, D(15), edge - th) // the hair thins down to the scalp at the hairline
+    const top = Math.max(0, Math.cos(th))
+    const quiff = st.quiff * Math.exp(-(((th - D(40)) / D(27)) ** 2)) * Math.exp(-(((ph - D(st.quiffAt)) / D(62)) ** 2))
+    const hang = th > D(118) ? 0.62 / Math.max(0.2, Math.sin(th)) : headR(th) // below the head, long hair hangs straight down
+    const R = hang + (st.thick + 0.07 * top * top + quiff) * fade + 0.012 + (0.07 * Math.sqrt(lockN) + 0 * fine) * fade * st.relief
+    return { edge, p: [d[0] * R, d[1] * R, d[2] * R], sh: 0.76 + 0.32 * Math.sqrt(lockN) } // a few big soft clumps: grooves a little darker (fine ripples read as brushed metal)
+  }
+  for (let i = 0; i <= NT; i++) for (let k = 0; k <= NP; k++) {
+    const th = (i / NT) * D(st.down), ph = (k / NP) * 2 * Math.PI - Math.PI // ph = 0 is the face
+    let h = at(th, ph)
+    // past the hairline: pull the point back onto it, so the edge is a clean line instead of grid steps
+    if (th > h.edge) { let e = h.edge; for (let n = 0; n < 3; n++) e = at(e, ph).edge; h = at(Math.min(th, e), ph) }
+    pos.push(...h.p); col.push(base.r * h.sh, base.g * h.sh, base.b * h.sh)
+  }
+  for (let i = 0; i < NT; i++) for (let k = 0; k < NP; k++) { const a = i * (NP + 1) + k, b = a + 1, c = a + NP + 1, e = c + 1; idx.push(a, c, b, b, c, e) }
+  const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new T.Float32BufferAttribute(col, 3)); geo.setIndex(idx); geo.computeVertexNormals()
+  const m = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: T.DoubleSide })
+  const shell = new T.Mesh(geo, m); shell.castShadow = true; g.add(shell)
+  /** A loose strand: a tapered tube along a path (points in studs from the head's centre). */
+  const tuft = (pts, r0, parent = g) => {
+    const curve = new T.CatmullRomCurve3(pts), N = 12, RS = 7, p = [], c = [], ix = [], P0 = new T.Vector3(), tan = new T.Vector3(), nx = new T.Vector3(), ny = new T.Vector3()
+    for (let i = 0; i <= N; i++) { const u = i / N, rad = r0 * (1 - u * 0.92); curve.getPoint(u, P0); curve.getTangent(u, tan); nx.copy(P0).normalize().cross(tan).normalize(); ny.crossVectors(tan, nx).normalize()
+      for (let k = 0; k < RS; k++) { const a = (k / RS) * Math.PI * 2; p.push(P0.x + (nx.x * Math.cos(a) * 1.5 + ny.x * Math.sin(a) * 0.7) * rad, P0.y + (nx.y * Math.cos(a) * 1.5 + ny.y * Math.sin(a) * 0.7) * rad, P0.z + (nx.z * Math.cos(a) * 1.5 + ny.z * Math.sin(a) * 0.7) * rad); const sh = 0.8 + 0.25 * Math.abs(Math.cos(a)); c.push(base.r * sh, base.g * sh, base.b * sh) } }
+    for (let i = 0; i < N; i++) for (let k = 0; k < RS; k++) { const a = i * RS + k, b = i * RS + ((k + 1) % RS); ix.push(a, a + RS, b, b, a + RS, b + RS) }
+    const tg = new T.BufferGeometry(); tg.setAttribute('position', new T.Float32BufferAttribute(p, 3)); tg.setAttribute('color', new T.Float32BufferAttribute(c, 3)); tg.setIndex(ix); tg.computeVertexNormals()
+    const mesh = new T.Mesh(tg, m); mesh.castShadow = true; parent.add(mesh)
+  }
+  if (st.panel) {
+    // long hair: a wide panel lying on the back, from the nape to the middle of the back, with lock tips at the bottom.
+    // It is attached to the body (not the head), so it never swings through the chest when the head nods.
+    const NX = 48, NY = 16, pp = [], pc = [], pi = []
+    for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+      const v = j / NY, a = (i / NX) * 2 - 1, lock = Math.abs(Math.sin(a * Math.PI * 4.5 + ph0)), hw = 0.7 - 0.05 * v
+      const y = -0.15 - v * (1.5 + 0.13 * lock), z = -(0.74 - 0.12 * v) - 0.08 * Math.cos((a * Math.PI) / 2) - 0.035 * Math.sqrt(lock) + 0.3 * Math.abs(a) ** 3
+      pp.push(a * hw, y, z); const sh = 0.66 + 0.46 * Math.sqrt(lock); pc.push(base.r * sh, base.g * sh, base.b * sh)
+    }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const q = j * (NX + 1) + i; pi.push(q, q + NX + 1, q + 1, q + 1, q + NX + 1, q + NX + 2) }
+    const pg = new T.BufferGeometry(); pg.setAttribute('position', new T.Float32BufferAttribute(pp, 3)); pg.setAttribute('color', new T.Float32BufferAttribute(pc, 3)); pg.setIndex(pi); pg.computeVertexNormals()
+    const panel = new T.Mesh(pg, m); panel.castShadow = true; g.userData.back = new T.Group(); g.userData.back.add(panel)
+  }
+  if (hair.style === 'swept') for (const [a0, dir] of [[-22, -1], [26, 1]]) tuft([onHead(48, a0, 0.1), onHead(50, a0 + dir * 9, 0.2), onHead(64, a0 + dir * 20, 0.15), onHead(78, a0 + dir * 30, 0.07)], 0.05)
+  if (hair.style === 'messy') for (let i = 0; i < 9; i++) { const pol = 12 + r() * 60, ar = r() * 360; tuft([onHead(pol, ar, 0.1), onHead(pol - 6, ar + 12, 0.3 + r() * 0.1), onHead(pol + 8, ar + 30, 0.24)], 0.06) }
+  if (hair.style === 'bun' || hair.style === 'manbun') {
+    const bg = new T.IcosahedronGeometry(0.33, 4), bp = bg.attributes.position, bc = [], v = new T.Vector3()
+    for (let i = 0; i < bp.count; i++) { v.fromBufferAttribute(bp, i); const k = Math.sqrt(Math.abs(Math.sin(Math.atan2(v.x, v.z) * 6 + v.y * 9))); v.multiplyScalar(1 + 0.09 * k); bp.setXYZ(i, v.x, v.y, v.z); const sh = 0.68 + 0.42 * k; bc.push(base.r * sh, base.g * sh, base.b * sh) }
+    bg.setAttribute('color', new T.Float32BufferAttribute(bc, 3)); bg.computeVertexNormals()
+    const bun = new T.Mesh(bg, m); bun.position.set(0, hair.style === 'manbun' ? 0.72 : 0.62, hair.style === 'manbun' ? -0.3 : -0.46); bun.scale.set(1.1, 0.9, 1); if (hair.style === 'manbun') bun.scale.multiplyScalar(0.8); bun.castShadow = true; g.add(bun)
+    for (const sd of [-1, 1]) tuft([onHead(54, sd * 44, 0.06), onHead(80, sd * 58, 0.11), onHead(112, sd * 54, 0.08), onHead(138, sd * 46, 0.1)], 0.05)
+  }
+  if (hair.style === 'spiky') for (let i = 0; i < 13; i++) { const pol = 10 + (i % 4) * 18 + r() * 8, ar = (i / 13) * 300 - 150 + r() * 14; tuft([onHead(pol, ar, 0.05), onHead(pol - 14, ar + (ar > 0 ? 8 : -8), 0.42 + r() * 0.12), onHead(pol - 22, ar, 0.62 + r() * 0.1)], 0.12) }   // anime spikes
+  if (hair.style === 'mohawk') for (let i = 0; i < 9; i++) { const pol = -60 + i * 18, ar = pol < 0 ? 0 : 180, pa = Math.abs(pol); tuft([onHead(pa, ar, 0.02), onHead(pa, ar, 0.4), onHead(pa + 6, ar + 180 * 0, 0.66)], 0.13) }
+  if (hair.style === 'ponytail') tuft([onHead(104, 180, 0.08), onHead(118, 180, 0.32), onHead(140, 180, 0.42), onHead(162, 180, 0.38)], 0.2)
+  if (hair.style === 'pigtails') for (const sd of [-1, 1]) { const ball = new T.Mesh(new T.IcosahedronGeometry(0.24, 3), m); ball.position.copy(onHead(78, sd * 100, 0.18)); g.add(ball); tuft([onHead(84, sd * 104, 0.3), onHead(104, sd * 112, 0.42), onHead(128, sd * 112, 0.4)], 0.13) }
+  if (hair.style === 'curly' || hair.style === 'curlymop') for (let i = 0; i < (hair.style === 'curlymop' ? 46 : 26); i++) { const ball = new T.Mesh(new T.IcosahedronGeometry(0.12 + r() * 0.06, 2), m); ball.position.copy(onHead(10 + r() * 96, r() * 360 - 180, 0.12 + r() * 0.06)); if (ball.position.z > 0.4 && ball.position.y < 0.25) continue; g.add(ball) }
+  if (hair.style === 'wolf') { for (let i = 0; i < 7; i++) tuft([onHead(120 + i % 2 * 6, 150 + i * 10, 0.1), onHead(142, 150 + i * 10, 0.2), onHead(160, 148 + i * 10, 0.22)], 0.07); for (let i = 0; i < 5; i++) tuft([onHead(30, -50 + i * 25, 0.15), onHead(50, -46 + i * 23, 0.2), onHead(66, -44 + i * 22, 0.12)], 0.06) }   // the long layered back and a choppy fringe
+  if (hair.style === 'fluffy') for (const sd of [-1, 1]) for (let i = 0; i < 3; i++) tuft([onHead(24, sd * (10 + i * 14), 0.2), onHead(46, sd * (22 + i * 14), 0.22), onHead(70, sd * (40 + i * 12), 0.14)], 0.075)   // curtains from a middle part
+  if (hair.style === 'emo') tuft([onHead(30, -20, 0.12), onHead(48, 10, 0.16), onHead(66, 22, 0.1), onHead(80, 26, 0.06)], 0.17)   // a long fringe swept over one eye
+  if (hair.style === 'bob') for (const sd of [-1, 1]) tuft([onHead(100, sd * 130, 0.12), onHead(118, sd * 140, 0.26), onHead(130, sd * 150, 0.36)], 0.1)   // the flicked-out back
+  return g
+}
+
+// ---------- body types ----------
+/** Body shapes: torso width / depth, arm and leg thickness, head size, a stoop. All keep the same height and joints. */
+export const BODIES = {
+  normal: { tw: 2, td: 1, aw: 1, lw: 1 },
+  muscle: { tw: 2.8, td: 1.35, aw: 1.35, lw: 1.2 },
+  chubby: { tw: 2.5, td: 1.6, aw: 1.1, lw: 1.2 },
+  skinny: { tw: 1.7, td: 0.85, aw: 0.8, lw: 0.82 },
+  baby: { tw: 2, td: 1, aw: 1, lw: 1, head: 1.45 },
+  old: { tw: 2, td: 1, aw: 1, lw: 1, hunch: 14 },
+  // body shapes (the catalogue's avatars aren't all the classic block): same height, different build
+  woman: { tw: 1.75, td: 0.9, aw: 0.74, lw: 0.86, taper: 0.68 },
+  man: { tw: 2.55, td: 1.1, aw: 1.1, lw: 1.02, taper: 0.72 },
+  r15: { tw: 2.05, td: 1, aw: 0.9, lw: 0.92, round: 0.34, hands: true, taper: 0.84, limb: 0.88, feet: true },
+  r15woman: { tw: 1.72, td: 0.9, aw: 0.72, lw: 0.86, taper: 0.66, round: 0.34, hands: true, limb: 0.88, feet: true },
+  boy: { tw: 1.95, td: 1.0, aw: 0.84, lw: 0.86, taper: 0.8, round: 0.34, hands: true, limb: 0.86, feet: true },   // Roblox's Boy body: rounded, limbs narrowing to wrist and ankle, hands and feet
+  girl: { tw: 1.75, td: 0.9, aw: 0.74, lw: 0.82, taper: 0.68, flare: true, round: 0.4, hands: true, limb: 0.88, feet: true },
+}
+export const BODY_SHAPES = ['normal', 'woman', 'man', 'r15', 'r15woman', 'boy', 'girl']
+
+// ---------- the avatar ----------
+/**
+ * o: { name, skin?: '#c09670', top: {kind, color, inner?, print?}, pants: {kind, color}, hair: {style, color}, scale?, seed? }
+ * Returns { root, parts, name, setFace(name), speak(mouth), pose({ armL, armR, legL, legR, head, torso }), walk(phase, amp?), idle(t) }.
+ * Angles are degrees. An arm or leg is [swing, out?] (swing forward is positive); head is [nod, turn, tilt].
+ */
+const OG_SKIN = ['#f5d0a9', '#f2c9a1', '#f6d7b8', '#efc49c', '#f3cba6', '#eabf96']
+/** The OG look, enforced whatever the scene asks: human skin is the classic pale peach, and no plaid shirts (a solid tee in
+ * the same colour). Fantasy skins (green, blue, grey, white ghosts) are kept. o.skinKeep: true keeps a chosen tone on purpose. */
+function ogLook(o) {
+  o = { ...o }
+  if (!o.skinKeep && o.skin) { const c = new T.Color(o.skin), hsl = {}; c.getHSL(hsl)
+    if (hsl.s > 0.12 && hsl.h > 0.02 && hsl.h < 0.14 && c.r >= c.g && c.g >= c.b) o.skin = OG_SKIN[[...String(o.name ?? 'x')].reduce((h, ch) => h + ch.charCodeAt(0), 0) % OG_SKIN.length] }
+  if (!o.skin) o.skin = OG_SKIN[[...String(o.name ?? 'x')].reduce((h, ch) => h + ch.charCodeAt(0), 0) % OG_SKIN.length]
+  if (o.top?.kind === 'plaid') o.top = { ...o.top, kind: 'tee' }
+  return o
+}
+export function Classic(o) {
+  o = ogLook(o)
+  const skin = o.skin, root = new T.Group(); root.scale.setScalar(o.scale ?? 1); root.userData.person = true   /* the cutaway opens a building only for a person inside it */
+  const BD = BODIES[o.body ?? 'normal'] ?? BODIES.normal, TW = BD.tw, TD = BD.td, AW = BD.aw, LW = BD.lw, SX = TW / 2 + AW / 2, HUNCH = D(BD.hunch ?? 0)
+  const tt = topTextures({ seed: o.seed, ...(o.top ?? { kind: 'tee', color: '#c41e2c' }) }, skin), pt = pantsTextures({ seed: (o.seed ?? 1) + 1, ...(o.pants ?? { kind: 'jeans' }) }, skin)
+  if (o.template?.shirt || o.template?.pants) {   // a classic Roblox outfit: the template's regions on the same faces Roblox puts them
+    const S = o.template.shirt, Pn = o.template.pants, base = (fill) => canvas(4, 4, (g) => { g.fillStyle = fill; g.fillRect(0, 0, 4, 4) })
+    const under = (r) => [Pn, S]   // pants under the shirt on the torso, like Roblox
+    if (S || Pn) { tt.front = tplTex(under(), TPL.torso.front, 512, 512, skin); tt.back = tplTex(under(), TPL.torso.back, 512, 512, skin); tt.plain = tplTex(under(), TPL.torso.right, 256, 512, skin); tt.cap = tplTex(under(), TPL.torso.up, 256, 128, skin) }
+    if (S) tt.arm = tplTex([S], TPL.armR.front, 256, 512, skin)
+    if (Pn) { pt.front = tplTex([Pn], TPL.armR.front, 256, 512, skin); pt.side = tplTex([Pn], TPL.armR.right, 256, 512, skin) } }
+  const box = (w, h, d, mats, rr = 0.12) => { const m = new T.Mesh(new RoundedBoxGeometry(w, h, d, 3, rr), mats); // rounded edges catch the light, like moulded plastic
+    m.castShadow = true; m.receiveShadow = true; return m }
+  const narrow = (m, k, top) => { if (!k || k === 1) return; const pa = m.geometry.attributes.position, h = m.geometry.parameters?.height ?? 2; for (let i = 0; i < pa.count; i++) { const t = Math.min(1, Math.max(0, pa.getY(i) / h + 0.5)), f = top ? k + (1 - k) * t : 1 - (1 - k) * (1 - t) * 0 - (1 - k) * (1 - t); pa.setX(i, pa.getX(i) * f); pa.setZ(i, pa.getZ(i) * f) } pa.needsUpdate = true; m.geometry.computeVertexNormals() }   // a limb narrowing toward the wrist or ankle
+  const parts = {}
+  // legs: pivot at the hip
+  const hip = {}
+  for (const [s, x] of [['L', LW / 2], ['R', -LW / 2]]) {
+    const g = new T.Group(); g.position.set(x, 2, 0); root.add(g); hip[s] = g
+    const leg = box(0.99 * LW, 2, 0.99 * LW, [mat(pt.side), mat(pt.side), mat(pt.cap), mat(pt.cap), mat(pt.front), mat(pt.side)], BD.round ?? 0.12); leg.position.y = -1; g.add(leg); parts['leg' + s] = leg; narrow(leg, BD.limb, true)
+    if (BD.feet) { const ft = box(0.86 * LW, 0.34, 1.12 * LW, mat(pt.cap), 0.15); ft.position.set(0, -1.83, 0.14 * LW); g.add(ft) }   // a foot that sticks out a little at the front
+    const sole = new T.Mesh(new T.BoxGeometry(0.9 * LW, 0.06, 0.9 * LW), new T.MeshBasicMaterial({ visible: false })); sole.position.y = -1.97; g.add(sole); parts['sole' + s] = sole
+  }
+  // body: torso, arms and head turn together around the waist
+  const body = new T.Group(); body.position.y = 2; root.add(body)
+  const torso = box(TW, 2, TD, [mat(tt.plain), mat(tt.plain), mat(tt.cap), mat(tt.cap), mat(tt.front), mat(tt.back)], BD.round ? 0.2 : 0.12); torso.position.y = 1; body.add(torso); parts.torso = torso
+  if (BD.taper) { const pa = torso.geometry.attributes.position; for (let i = 0; i < pa.count; i++) { const t = Math.min(1, Math.max(0, (pa.getY(i) + 1) / 2)), k = BD.flare ? (t < 0.3 ? 1 - (1 - BD.taper) * (t / 0.3) : BD.taper + (1 - BD.taper) * (t - 0.3) / 0.7) : BD.taper + (1 - BD.taper) * t; pa.setX(i, pa.getX(i) * k)   /* flare: an hourglass, hips out again */ } pa.needsUpdate = true; torso.geometry.computeVertexNormals() }   // a waist: narrower at the hips than the shoulders
+  const sh = {}
+  for (const [s, x] of [['L', SX], ['R', -SX]]) {
+    const g = new T.Group(); g.position.set(x, 1.5, 0); body.add(g); sh[s] = g
+    const arm = box(0.99 * AW, BD.hands ? 1.66 : 2, 0.99 * AW, [mat(tt.arm), mat(tt.arm), mat(tt.cap), flat(skin), mat(tt.arm), mat(tt.arm)], BD.round ?? 0.12); arm.position.y = BD.hands ? -0.33 : -0.5; g.add(arm); parts['arm' + s] = arm; narrow(arm, BD.limb, true)
+    if (BD.hands) { const hk = BD.limb ?? 1, hand = box(0.96 * AW * hk, 0.5, 0.86 * AW * hk, flat(skin), 0.2); hand.position.set(0, -1.38, 0.04); hand.rotation.x = 0.25; g.add(hand) }   // a separate hand under the sleeve (the jointed body)
+  }
+  const neck = new T.Group(); neck.position.y = 2; neck.scale.setScalar(BD.head ?? 1); body.add(neck)
+  const faces = {}, headMat = new T.MeshStandardMaterial({ roughness: o.hair?.style === 'bald' ? 0.5 : 0.95, metalness: 0 })   // matte like the body: a sheen on the flat face plate washed the skin out (a bald head keeps a little shine)
+  let talkKey = '', blinkOn = false
+  const show = () => {
+    const talk = talkKey && (LIPSYNC.has(C.face) || (typeof C.face === 'string' && C.face.includes('+') && !/^(ClosedEyes|Blink|HardBlink|squintblink)/.test(C.face))) ? { level: Number(talkKey[0]), shape: talkKey.slice(1) } : null, k = C.face + (talk ? '|' + talkKey : '') + (blinkOn ? '|b' : '')
+    faces[k] ??= faceTexture(skin, C.face, talk, { freckles: o.freckles, lashes: o.lashes, stubble: o.stubble, blink: blinkOn }); headMat.map = faces[k]; headMat.needsUpdate = true
+  }
+  const head = new T.Mesh(headGeometry(), headMat); head.rotation.y = Math.PI; head.position.y = 0.56; head.castShadow = true; neck.add(head); parts.head = head
+  const hairG = buildHair(o.hair); hairG.position.y = 0.56; neck.add(hairG)
+  if (hairG.userData.back) { hairG.userData.back.position.y = 2.56; hairG.userData.back.scale.set(TW / 2, 1, TD); body.add(hairG.userData.back) }
+  const gm = (color, rough = 0.66) => new T.MeshPhysicalMaterial({ color, roughness: rough, clearcoat: 0.08, clearcoatRoughness: 0.6 })
+  const cyl = (rt, rb, h, color, seg = 28) => { const m = new T.Mesh(new T.CylinderGeometry(rt, rb, h, seg), gm(color)); m.castShadow = true; return m }
+  const blk = (w, h, d, color) => { const m = new T.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(0.05, h / 3)), gm(color)); m.castShadow = true; return m }
+  /** Things to wear. The head's centre is the origin, +z is the face, the top of the head is y 0.6. */
+  const GEAR = {
+    hardhat: (c = '#f2c230') => { const g = new T.Group(), dome = new T.Mesh(new T.SphereGeometry(0.7, 28, 14, 0, 6.283, 0, 1.571), gm(c)); dome.scale.y = 0.78; dome.position.y = 0.42; dome.castShadow = true; const brim = cyl(0.8, 0.8, 0.08, c); brim.position.set(0, 0.42, 0.12); const rib = blk(0.16, 0.5, 1.3, c); rib.position.y = 0.7; g.add(dome, brim, rib); return g },
+    cap: (c = '#d8322c') => { const g = new T.Group(), dome = new T.Mesh(new T.SphereGeometry(0.68, 28, 14, 0, 6.283, 0, 1.571), gm(c)); dome.scale.y = 0.7; dome.position.y = 0.4; dome.castShadow = true; const bill = blk(0.9, 0.07, 0.7, c); bill.position.set(0, 0.44, 0.86); g.add(dome, bill); return g },
+    tophat: (c = '#1c1c22', band = '#d8322c') => { const g = new T.Group(), brim = cyl(1.02, 1.02, 0.05, c, 40), top = cyl(0.6, 0.55, 1.05, c, 32), lid = cyl(0.62, 0.62, 0.05, c, 32), b = cyl(0.565, 0.565, 0.14, band, 32); brim.position.y = 0.47; brim.scale.z = 0.92; top.position.y = 1.0; lid.position.y = 1.52; b.position.y = 0.58; g.add(brim, top, lid, b); return g },   // seated on the head (brim at the forehead), a crown that widens a little to the top, a slim band
+    fedora: (c = '#b01818', band = '#1c1c22') => { const g = new T.Group(), brim = cyl(1.05, 1.05, 0.08, c), top = cyl(0.6, 0.7, 0.55, c), b = cyl(0.71, 0.71, 0.14, band); brim.position.y = 0.6; top.position.y = 0.9; b.position.y = 0.72; g.add(brim, top, b); return g },
+    strawhat: (c = '#e3c07a', band = '#c8392f') => { const g = new T.Group(), brim = cyl(1.42, 1.42, 0.06, c), top = cyl(0.62, 0.7, 0.46, c), b = cyl(0.71, 0.71, 0.13, band); brim.position.y = 0.6; top.position.y = 0.86; b.position.y = 0.7; for (const m of [brim, top]) m.material.roughness = 0.95; g.add(brim, top, b); return g },
+    cowboy: (c = '#a9794a', band = '#5d381a') => { const g = new T.Group(), brim = cyl(1.3, 1.3, 0.08, c), top = cyl(0.52, 0.68, 0.7, c), b = cyl(0.69, 0.69, 0.12, band); brim.position.y = 0.6; brim.scale.z = 0.8; top.position.y = 0.96; b.position.y = 0.7; g.add(brim, top, b); return g },
+    beanie: (c = '#2f7de8') => { const g = new T.Group(), dome = new T.Mesh(new T.SphereGeometry(0.69, 28, 14, 0, 6.283, 0, 1.571), gm(c, 0.9)); dome.position.y = 0.3; dome.castShadow = true; const cuff = cyl(0.7, 0.7, 0.22, c); cuff.position.y = 0.36; const pom = new T.Mesh(new T.SphereGeometry(0.2, 14, 10), gm('#ffffff', 0.9)); pom.position.y = 1.02; g.add(dome, cuff, pom); return g },
+    crown: (c = '#f2c230') => { const g = new T.Group(), ring = cyl(0.6, 0.6, 0.3, c); ring.position.y = 0.72; g.add(ring); for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.283, p = new T.Mesh(new T.ConeGeometry(0.14, 0.34, 4), gm(c)); p.position.set(Math.sin(a) * 0.5, 1.02, Math.cos(a) * 0.5); g.add(p) } return g },
+    glasses: (c = '#f2c230', lens = '#ffe9a0') => { const g = new T.Group(); for (const sx of [-1, 1]) { const rim = new T.Mesh(new T.TorusGeometry(0.2, 0.035, 8, 24), gm(c, 0.3)), l = new T.Mesh(new T.CircleGeometry(0.19, 24), new T.MeshBasicMaterial({ color: lens })); rim.position.set(sx * 0.25, 0.14, 0.64); l.position.set(sx * 0.25, 0.14, 0.635); g.add(rim, l) } const br = blk(0.14, 0.04, 0.04, c); br.position.set(0, 0.16, 0.64); g.add(br); return g },
+    shades: (c = '#16161c') => { const g = new T.Group(), gl = new T.MeshPhysicalMaterial({ color: c, roughness: 0.12, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 })   // real sunglasses: two glossy lenses, a top bar, a bridge
+      for (const sx of [-1, 1]) { const l = new T.Mesh(new RoundedBoxGeometry(0.44, 0.27, 0.05, 3, 0.1), gl); l.position.set(sx * 0.26, 0.12, 0.66); l.rotation.y = sx * 0.12; l.castShadow = true; g.add(l) }
+      const top = blk(1.08, 0.06, 0.06, c); top.position.set(0, 0.26, 0.66); const br = blk(0.12, 0.05, 0.05, c); br.position.set(0, 0.17, 0.67); g.add(top, br); return g },
+    robbermask: (c = '#16161c') => { const g = new T.Group(), band = new T.Mesh(new T.CylinderGeometry(0.665, 0.665, 0.34, 28, 1, true), gm(c, 0.85)); band.position.y = 0.13; band.material.side = T.DoubleSide; g.add(band)   // a burglar's eye mask with eye holes
+      for (const sx of [-1, 1]) { const w = new T.Mesh(new T.CircleGeometry(0.1, 18), new T.MeshBasicMaterial({ color: '#ffffff' })); w.position.set(sx * 0.2, 0.13, 0.672); const pu = new T.Mesh(new T.CircleGeometry(0.05, 14), new T.MeshBasicMaterial({ color: '#111111' })); pu.position.set(sx * 0.2, 0.13, 0.675); g.add(w, pu) } return g },
+    pacifier: (c = '#ff8fc8') => { const g = new T.Group(), guard = blk(0.36, 0.2, 0.06, c); guard.position.set(0, -0.28, 0.66); const ring = new T.Mesh(new T.TorusGeometry(0.1, 0.03, 8, 18), gm('#ffffff', 0.3)); ring.position.set(0, -0.3, 0.72); g.add(guard, ring); return g },
+    chefhat: (c = '#f6f6f6') => { const g = new T.Group(), band = cyl(0.66, 0.66, 0.36, c), puff = new T.Mesh(new T.SphereGeometry(0.62, 24, 14), gm(c, 0.9)); band.position.y = 0.66; puff.scale.set(1.15, 0.8, 1.15); puff.position.y = 1.08; puff.castShadow = true; g.add(band, puff); return g },
+    pilotcap: (c = '#1c2233', badge = '#e2b53a') => { const g = new T.Group(), top = cyl(0.78, 0.64, 0.3, c), visor = blk(0.9, 0.06, 0.5, '#111111'), b = blk(0.24, 0.16, 0.04, badge); top.position.y = 0.72; visor.position.set(0, 0.56, 0.62); visor.rotation.x = 0.25; b.position.set(0, 0.72, 0.72); g.add(top, visor, b); return g },
+    headphones: (c = '#22242c', pad = '#d8322c') => { const g = new T.Group(), band = new T.Mesh(new T.TorusGeometry(0.68, 0.06, 8, 28, Math.PI), gm(c)); band.position.y = 0.1; g.add(band); for (const sx of [-1, 1]) { const cup = cyl(0.24, 0.24, 0.16, pad, 18); cup.rotation.z = Math.PI / 2; cup.position.set(sx * 0.7, 0.08, 0); g.add(cup) } return g },
+    antlers: (c = '#8a5a2c') => { const g = new T.Group(); for (const sx of [-1, 1]) { const a = blk(0.1, 0.8, 0.1, c); a.position.set(sx * 0.36, 0.98, 0); a.rotation.z = -sx * 0.4; const b = blk(0.08, 0.4, 0.08, c); b.position.set(sx * 0.62, 1.12, 0); b.rotation.z = -sx * 1.1; g.add(a, b) } return g },
+    // ---- ears and animal heads
+    ears: (c = '#3a3a40', inner = '#f6b7d6') => { const g = new T.Group(); for (const sx of [-1, 1]) { const e = new T.Mesh(new T.ConeGeometry(0.2, 0.46, 4), gm(c)); e.position.set(sx * 0.36, 0.78, 0); e.rotation.set(0, Math.PI / 4, -sx * 0.25); e.castShadow = true; const i = new T.Mesh(new T.ConeGeometry(0.11, 0.3, 4), gm(inner)); i.position.set(sx * 0.36, 0.76, 0.07); i.rotation.copy(e.rotation); g.add(e, i) } return g },
+    bunny: (c = '#f4f4f4', inner = '#f6b7d6') => { const g = new T.Group(); for (const sx of [-1, 1]) { const e = blk(0.2, 0.9, 0.12, c); e.position.set(sx * 0.26, 1.04, 0); e.rotation.z = -sx * 0.16; const i = blk(0.1, 0.66, 0.02, inner); i.position.set(sx * 0.26, 1.04, 0.07); i.rotation.z = -sx * 0.16; g.add(e, i) } return g },
+    horns: (c = '#e8e2d2') => { const g = new T.Group(); for (const sx of [-1, 1]) { const e = new T.Mesh(new T.ConeGeometry(0.17, 0.72, 10), gm(c)); e.position.set(sx * 0.44, 0.9, 0.1); e.rotation.z = -sx * 0.5; e.castShadow = true; g.add(e) } return g },
+    mask: (c = '#6b6f7a', muzzle = '#e8e2d2') => { // an animal head: a hood over the head, ears, a muzzle and a nose (wolf, raccoon, panda, fox by colour)
+      const g = new T.Group(), hood = cyl(0.68, 0.68, 1.26, c); hood.position.y = 0.02; g.add(hood)
+      for (const sx of [-1, 1]) { const e = new T.Mesh(new T.ConeGeometry(0.22, 0.46, 4), gm(c)); e.position.set(sx * 0.4, 0.84, 0); e.rotation.set(0, Math.PI / 4, -sx * 0.25); e.castShadow = true; const eye = blk(0.2, 0.16, 0.04, '#16161c'); eye.position.set(sx * 0.27, 0.16, 0.67); const gl = blk(0.07, 0.07, 0.05, '#ffffff'); gl.position.set(sx * 0.3, 0.19, 0.68); g.add(e, eye, gl) }
+      const mz = blk(0.52, 0.36, 0.3, muzzle); mz.position.set(0, -0.2, 0.74); const nose = blk(0.2, 0.13, 0.1, '#16161c'); nose.position.set(0, -0.06, 0.92); g.add(mz, nose)
+      for (const sx of [-1, 1]) { const ck = new T.Mesh(new T.ConeGeometry(0.2, 0.42, 4), gm(muzzle)); ck.rotation.z = sx * 1.9; ck.position.set(sx * 0.66, -0.26, 0.2); const inr = new T.Mesh(new T.ConeGeometry(0.12, 0.3, 4), gm(muzzle)); inr.position.set(sx * 0.4, 0.82, 0.08); inr.rotation.set(0, Math.PI / 4, -sx * 0.25); g.add(ck, inr) } return g },
+    // ---- more for the head and face
+    nerd: (c = '#16161c') => { const g = new T.Group(); for (const sx of [-1, 1]) { const top = blk(0.4, 0.05, 0.05, c), bot = blk(0.4, 0.05, 0.05, c), l = blk(0.05, 0.28, 0.05, c), r2 = blk(0.05, 0.28, 0.05, c); top.position.set(sx * 0.26, 0.28, 0.64); bot.position.set(sx * 0.26, 0.02, 0.64); l.position.set(sx * 0.07, 0.15, 0.64); r2.position.set(sx * 0.45, 0.15, 0.64); g.add(top, bot, l, r2) } const br = blk(0.14, 0.05, 0.05, c); br.position.set(0, 0.2, 0.64); g.add(br); return g },
+    goggles: (c = '#5a5d63', lens = '#9ad4ff', up = 0) => { const g = new T.Group(), y = 0.42 + up, rr = up ? 0.68 : 0.62, strap = cyl(rr + 0.04, rr + 0.04, 0.16, '#22242c'); strap.position.y = y; g.add(strap); for (const sx of [-1, 1]) { const rim = cyl(0.2, 0.2, 0.12, c, 18), l = cyl(0.15, 0.15, 0.13, lens, 18); rim.rotation.x = l.rotation.x = Math.PI / 2; rim.position.set(sx * 0.24, y, rr); l.position.set(sx * 0.24, y, rr + 0.01); g.add(rim, l) } return g },   // up: pushed up onto the forehead or a hat band (steampunk)
+    clips: (c = '#ff8fc8') => { const g = new T.Group(); for (const sx of [-1, 1]) for (const k of [-1, 1]) { const h = new T.Mesh(new T.SphereGeometry(0.1, 10, 8), gm(c)); h.position.set(sx * 0.5 + k * 0.07, 0.42, 0.42); g.add(h) } return g },
+    headband: (c = '#b5651d') => { const g = new T.Group(), b = new T.Mesh(new T.TorusGeometry(0.64, 0.09, 8, 28, Math.PI), gm(c, 0.8)); b.position.y = 0.12; g.add(b); return g },
+    flower: (c = '#ff5fb0', mid = '#ffd21f') => { const g = new T.Group(); for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.283, pt = new T.Mesh(new T.SphereGeometry(0.11, 10, 8), gm(c)); pt.position.set(0.5 + Math.cos(a) * 0.13, 0.5 + Math.sin(a) * 0.13, 0.4); g.add(pt) } const m = new T.Mesh(new T.SphereGeometry(0.09, 10, 8), gm(mid)); m.position.set(0.5, 0.5, 0.46); g.add(m); return g },
+    halo: (c = '#ffe14a') => { const g = new T.Group(), h = new T.Mesh(new T.TorusGeometry(0.42, 0.05, 8, 28), new T.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.6 })); h.rotation.x = Math.PI / 2; h.position.y = 1.05; g.add(h); return g },
+    hoodup: (c = '#16161c') => { const g = new T.Group(), m = gm(c, 0.85); m.side = T.DoubleSide   // a sweatshirt hood pulled up: wraps the back, sides and top of the head, the whole face open at the front, a thick rim framing it, the hood falling onto the shoulders behind
+      const open = D(62), shell = new T.Mesh(new T.CylinderGeometry(0.78, 0.86, 1.3, 36, 1, true, open, Math.PI * 2 - 2 * open), m); shell.position.y = -0.02; shell.castShadow = true; g.add(shell)
+      const cap = new T.Mesh(new T.SphereGeometry(0.8, 36, 12, 0, Math.PI * 2, 0, Math.PI / 2), m); cap.position.y = 0.62; cap.scale.y = 0.5; cap.castShadow = true; g.add(cap)
+      for (const sx of [-1, 1]) { const rim = new T.Mesh(new RoundedBoxGeometry(0.16, 1.5, 0.2, 3, 0.07), m); rim.position.set(sx * 0.8 * Math.sin(open), 0.05, 0.8 * Math.cos(open)); rim.rotation.y = sx * open; rim.castShadow = true; g.add(rim) }
+      const brow = new T.Mesh(new T.TorusGeometry(0.62, 0.09, 10, 28, Math.PI), m); brow.position.set(0, 0.6, 0.38); brow.scale.set(1.08, 0.42, 1); brow.rotation.x = -0.35; g.add(brow)
+      const drape = new T.Mesh(new RoundedBoxGeometry(1.25, 0.5, 0.36, 3, 0.14), m); drape.position.set(0, -0.62, -0.5); drape.castShadow = true; g.add(drape)
+      return g },
+    hood: (c = '#16161c') => { const g = new T.Group(), top = new T.Mesh(new T.CylinderGeometry(0.66, 0.66, 0.66, 28), gm(c, 0.8)), cap = new T.Mesh(new T.SphereGeometry(0.66, 28, 10, 0, 6.283, 0, 1.571), gm(c, 0.8)); top.position.y = 0.3; cap.position.y = 0.5; cap.scale.y = 0.3; top.castShadow = true; g.add(top, cap); return g }, // the top half of the head covered, mouth showing: wear it with the 'sharp' or 'fangs' face
+    // ---- costume heads (the onesies and costumes of the Avatar RBX catalogue)
+    animalhood: (kind = 'cat', c = '#f2a33a', inner = '#f4e9d8') => { const g = new T.Group(), hood = new T.Mesh(new T.SphereGeometry(0.74, 28, 16, 0, 6.283, 0, 1.9), gm(c, 0.9)); hood.position.y = 0.05; hood.rotation.x = -0.35; hood.castShadow = true; g.add(hood)
+      const rim = new T.Mesh(new T.TorusGeometry(0.66, 0.09, 10, 28), gm(c, 0.9)); rim.position.set(0, 0.0, 0.3); rim.scale.y = 1.06; g.add(rim)   // the hood's own edge round the face (a white ring looked stuck on)
+      const ear = (geo, x, y, z, rz, col = c) => { const e = new T.Mesh(geo, gm(col, 0.9)); e.position.set(x, y, z); e.rotation.z = rz; e.castShadow = true; g.add(e); return e }
+      if (kind === 'cat' || kind === 'fox') for (const sx of [-1, 1]) { const tall = kind === 'fox' ? 0.75 : 0.58; ear(new T.ConeGeometry(0.3, tall, 4), sx * 0.38, 0.78 + tall / 3, -0.05, -sx * 0.3).rotation.y = Math.PI / 4; ear(new T.ConeGeometry(0.17, tall * 0.7, 4), sx * 0.38, 0.76 + tall / 3, 0.04, -sx * 0.3, inner).rotation.y = Math.PI / 4 }
+      if (kind === 'bear' || kind === 'panda') for (const sx of [-1, 1]) ear(new T.SphereGeometry(0.3, 14, 10), sx * 0.48, 0.72, -0.05, 0, kind === 'panda' ? '#16161c' : c)
+      if (kind === 'bunny') for (const sx of [-1, 1]) { const e = ear(new T.CapsuleGeometry(0.13, 0.75, 4, 10), sx * 0.24, 1.2, -0.05, -sx * 0.15); ear(new T.CapsuleGeometry(0.07, 0.6, 4, 8), sx * 0.24, 1.2, 0.04, -sx * 0.15, inner) }
+      if (kind === 'dino') for (let k = 0; k < 5; k++) ear(new T.ConeGeometry(0.13, 0.32, 4), 0, 0.72 - k * 0.12 + Math.max(0, 0.1 - k * 0.04), 0.2 - k * 0.22, 0, inner).rotation.x = -0.4 - k * 0.15
+      if (kind === 'shark') { const fin = ear(new T.ConeGeometry(0.26, 0.6, 3), 0, 1.0, -0.1, 0, c); fin.scale.z = 0.35; for (let k = 0; k < 7; k++) { const t = ear(new T.ConeGeometry(0.05, 0.12, 3), -0.42 + k * 0.14, 0.6, 0.52, Math.PI, '#ffffff') } }
+      if (kind === 'cow') for (const sx of [-1, 1]) { ear(new T.ConeGeometry(0.07, 0.3, 8), sx * 0.3, 0.86, 0, -sx * 0.6, '#f4e9d8'); ear(new T.SphereGeometry(0.16, 10, 8), sx * 0.66, 0.5, 0, 0).scale.set(1.4, 0.6, 0.8) }
+      if (kind === 'penguin') { const bk = ear(new T.ConeGeometry(0.1, 0.24, 8), 0, 0.68, 0.56, 0, '#f2a33a'); bk.rotation.x = Math.PI / 2 }
+      return g },
+    tail: (kind = 'cat', c = '#f2a33a', tip = '#f4e9d8') => { const g = new T.Group()
+      if (kind === 'fox') { const t = new T.Mesh(new T.ConeGeometry(0.32, 1.4, 12), gm(c, 0.9)); t.rotation.x = -2.1; t.position.set(0, 0.35, -1.05); const tp = new T.Mesh(new T.ConeGeometry(0.16, 0.42, 12), gm(tip, 0.9)); tp.rotation.x = -2.1; tp.position.set(0, 0.08, -1.62); g.add(t, tp) }
+      else if (kind === 'dino' || kind === 'shark') { const t = new T.Mesh(new T.ConeGeometry(0.36, 1.6, 12), gm(c, 0.9)); t.rotation.x = -1.9; t.position.set(0, 0.2, -1.2); g.add(t); if (kind === 'shark') { const f = new T.Mesh(new T.ConeGeometry(0.3, 0.6, 3), gm(c, 0.9)); f.position.set(0, 0.0, -1.95); f.scale.z = 0.3; g.add(f) } }
+      else if (kind === 'bear' || kind === 'panda' || kind === 'bunny') { const t = new T.Mesh(new T.SphereGeometry(0.2, 12, 10), gm(kind === 'bunny' ? '#ffffff' : c, 0.9)); t.position.set(0, 0.35, -0.62); g.add(t) }
+      else { for (let k = 0; k < 7; k++) { const sgm = new T.Mesh(new T.SphereGeometry(0.1, 8, 6), gm(k > 5 ? tip : c, 0.9)); sgm.position.set(0, 0.3 + Math.sin(k * 0.45) * 0.5, -0.6 - k * 0.16); g.add(sgm) } }
+      g.traverse((m) => { if (m.isMesh) m.castShadow = true }); return g },
+    knighthelm: (c = '#b8bec6', plume = '#c8392f') => { const g = new T.Group(), h = cyl(0.7, 0.68, 1.3, c); h.position.y = 0.05; const top = new T.Mesh(new T.SphereGeometry(0.7, 24, 10, 0, 6.283, 0, 1.571), gm(c, 0.35)); top.position.y = 0.7; const slit = blk(0.9, 0.08, 0.1, '#16161c'); slit.position.set(0, 0.25, 0.7); const p = new T.Mesh(new T.ConeGeometry(0.2, 0.9, 10), gm(plume)); p.position.y = 1.5; g.add(h, top, slit, p); h.material.metalness = top.material.metalness = 0.6; return g },
+    vikinghelm: (c = '#9aa0a8', horn = '#f4e9d8') => { const g = new T.Group(), d = new T.Mesh(new T.SphereGeometry(0.7, 24, 12, 0, 6.283, 0, 1.571), gm(c, 0.4)); d.position.y = 0.32; d.material.metalness = 0.5; const band = cyl(0.71, 0.71, 0.16, '#8a5a2c'); band.position.y = 0.36; g.add(d, band); for (const sx of [-1, 1]) { const h = new T.Mesh(new T.ConeGeometry(0.14, 0.7, 12), gm(horn)); h.position.set(sx * 0.72, 0.8, 0); h.rotation.z = -sx * 0.7; g.add(h) } return g },
+    firehelmet: (c = '#c8392f') => { const g = new T.Group(), d = new T.Mesh(new T.SphereGeometry(0.7, 24, 12, 0, 6.283, 0, 1.571), gm(c, 0.3)); d.scale.y = 0.85; d.position.y = 0.34; const brim = cyl(0.95, 0.95, 0.06, c); brim.position.set(0, 0.36, -0.18); brim.scale.z = 1.25; const sh = blk(0.36, 0.42, 0.06, '#f2c230'); sh.position.set(0, 0.62, 0.68); g.add(d, brim, sh); return g },
+    spacehelmet: (c = '#f4f4f4') => { const g = new T.Group(), b = new T.Mesh(new T.SphereGeometry(0.95, 28, 20), new T.MeshPhysicalMaterial({ color: '#dff2ff', roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.32, clearcoat: 1 })); b.position.y = 0.05; const ring = cyl(0.8, 0.86, 0.22, c); ring.position.y = -0.62; g.add(b, ring); return g },
+    tricorn: (c = '#16161c', trim = '#e2b53a') => { const g = new T.Group(), brim = cyl(0.98, 0.98, 0.08, c, 3); brim.position.y = 0.66; brim.rotation.y = Math.PI; const top = cyl(0.58, 0.64, 0.42, c); top.position.y = 0.88; const tr = new T.Mesh(new T.TorusGeometry(0.62, 0.035, 6, 3), gm(trim)); tr.rotation.x = Math.PI / 2; tr.rotation.z = Math.PI / 2; tr.position.y = 0.7; g.add(brim, top, tr); return g },
+    visor: (c = '#f4f4f4') => { const g = new T.Group(), band = cyl(0.66, 0.66, 0.16, c); band.position.y = 0.42; const brim = blk(0.9, 0.05, 0.5, c); brim.position.set(0, 0.36, 0.82); g.add(band, brim); return g },
+    eyepatch: (c = '#16161c') => { const g = new T.Group(), strap = cyl(0.64, 0.64, 0.05, c); strap.position.y = 0.18; strap.rotation.z = 0.25; const p = blk(0.26, 0.26, 0.05, c); p.position.set(0.22, 0.12, 0.62); g.add(strap, p); return g },
+    ninjamask: (c = '#16161c') => { const g = new T.Group(), m = blk(1.28, 0.5, 0.1, c); m.position.set(0, -0.28, 0.6); const band = cyl(0.64, 0.64, 0.5, c); band.position.y = -0.28; band.scale.z = 0.98; g.add(m, band); return g },
+    tutu: (c = '#ff9ec7') => { const g = new T.Group(), t = new T.Mesh(new T.CylinderGeometry(1.15, 1.6, 0.36, 28, 1, true), gm(c, 0.8)); t.material.side = T.DoubleSide; t.position.y = 0.05; const t2 = t.clone(); t2.scale.set(0.9, 0.8, 0.9); t2.position.y = 0.16; g.add(t, t2); return g },
+    slouchy: (c = '#a8322c') => { const g = new T.Group(), dome = new T.Mesh(new T.SphereGeometry(0.72, 28, 14, 0, 6.283, 0, 1.75), gm(c, 0.9)); dome.position.set(0, 0.34, -0.12); dome.scale.set(1, 0.95, 1.12); dome.castShadow = true; const cuff = cyl(0.7, 0.7, 0.2, c); cuff.position.y = 0.38; g.add(dome, cuff); return g },
+    bucket: (c = '#22242c') => { const g = new T.Group(), top = cyl(0.6, 0.7, 0.5, c), brim = cyl(0.72, 1.02, 0.26, c); top.position.y = 0.82; brim.position.y = 0.5; g.add(top, brim); return g },
+    moustache: (c = '#231d1c') => { const g = new T.Group(); for (const sx of [-1, 1]) { const m = blk(0.26, 0.1, 0.06, c); m.position.set(sx * 0.14, -0.16, 0.64); m.rotation.z = -sx * 0.25; g.add(m) } return g },
+    beard: (c = '#231d1c') => { const g = new T.Group(), b = new T.Mesh(new T.CylinderGeometry(0.65, 0.56, 0.3, 28, 1, false, -1.75, 3.5), gm(c, 0.9)); b.position.y = -0.56; b.castShadow = true; g.add(b); for (const sx of [-1, 1]) { const sd = blk(0.07, 0.5, 0.3, c); sd.position.set(sx * 0.62, -0.22, 0.12); g.add(sd) } return g }, // a chin beard with sideburns; the mouth stays clear
+    // ---- neck, body, shoulder, wrist (built around the body: the torso is x -1..1, y 0..2, z -0.5..0.5)
+    necklace: (c = '#cfd4dc', gem = '#6fc7e8') => { const g = new T.Group(); for (let i = 0; i < 11; i++) { const a = (i / 10 - 0.5) * 1.5, b = new T.Mesh(new T.SphereGeometry(0.07, 8, 6), gm(c, 0.25)); b.position.set(Math.sin(a) * 0.55, 1.9 - Math.cos(a) * 0.42 + 0.14, 0.53); g.add(b) } const p = new T.Mesh(new T.OctahedronGeometry(0.13), gm(gem, 0.2)); p.position.set(0, 1.5, 0.56); g.add(p); return g },
+    scarf: (c = '#d8322c') => { const g = new T.Group(), w = cyl(0.72, 0.78, 0.32, c); w.position.y = 2.02; const t = blk(0.34, 0.9, 0.12, c); t.position.set(0.34, 1.5, 0.56); g.add(w, t); return g },
+    bowtie: (c = '#d8322c') => { const g = new T.Group(); for (const sx of [-1, 1]) { const w = new T.Mesh(new T.ConeGeometry(0.16, 0.3, 4), gm(c)); w.rotation.z = sx * Math.PI / 2; w.position.set(sx * 0.16, 1.82, 0.56); g.add(w) } return g },
+    bag: (c = '#8a5a2c', strap = '#5d381a') => { const g = new T.Group(), b = blk(0.7, 0.56, 0.3, c); b.position.set(0.86, 0.5, 0.56); const fl = blk(0.72, 0.22, 0.32, strap); fl.position.set(0.86, 0.7, 0.56); const st = blk(0.09, 2.5, 0.05, strap); st.position.set(0, 1.3, 0.53); st.rotation.z = 0.72; const sb = blk(0.09, 2.5, 0.05, strap); sb.position.set(0, 1.3, -0.53); sb.rotation.z = 0.72; g.add(b, fl, st, sb); return g },
+    backpack: (c = '#2f7de8', trim = '#22242c') => { const g = new T.Group(), b = blk(1.3, 1.5, 0.5, c); b.position.set(0, 1.05, -0.76); const pk = blk(0.9, 0.6, 0.16, trim); pk.position.set(0, 0.72, -1.04); g.add(b, pk); for (const sx of [-1, 1]) { const st = blk(0.16, 1.5, 0.06, trim); st.position.set(sx * 0.56, 1.15, 0.53); g.add(st) } return g },
+    cape: (c = '#c40808') => { const g = new T.Group(), k = blk(1.9, 2.9, 0.08, c); k.position.set(0, 0.55, -0.62); k.rotation.x = 0.1; const col = blk(2.04, 0.2, 1.1, c); col.position.y = 1.96; g.add(k, col); return g },
+    wings: (c = '#f4f4f4') => { const g = new T.Group(); for (const sx of [-1, 1]) for (let i = 0; i < 6; i++) { const len = 2.3 - i * 0.26, ang = 1.05 - i * 0.3, f = new T.Mesh(new RoundedBoxGeometry(len, 0.42, 0.07, 2, 0.03), gm(i % 2 ? c : shade(c, 0.9))); f.castShadow = true; f.position.set(sx * (0.35 + Math.cos(ang) * len * 0.5), 1.5 + Math.sin(ang) * len * 0.5, -0.62 - i * 0.015); f.rotation.z = sx * ang; g.add(f) } return g },
+    nametag: (c = '#ffffff', band = '#d8322c') => { const g = new T.Group(), t = blk(0.5, 0.3, 0.03, c), b = blk(0.5, 0.08, 0.035, band); t.position.set(-0.52, 1.55, 0.52); b.position.set(-0.52, 1.66, 0.522); g.add(t, b); return g },
+    badge: (c = '#f2c230') => { const g = new T.Group(), b = new T.Mesh(new T.CylinderGeometry(0.2, 0.2, 0.05, 6), gm(c, 0.25)); b.rotation.x = Math.PI / 2; b.position.set(0.52, 1.5, 0.53); g.add(b); return g },
+    pet: (c = '#e8792c', belly = '#f4f4f4') => { const g = new T.Group(), b = blk(0.46, 0.4, 0.6, c); b.position.set(1.22, 2.28, 0); const h = blk(0.42, 0.38, 0.4, c); h.position.set(1.22, 2.62, 0.3); const mz = blk(0.2, 0.16, 0.2, belly); mz.position.set(1.22, 2.54, 0.56); const tl = blk(0.18, 0.18, 0.56, c); tl.position.set(1.22, 2.4, -0.5); tl.rotation.x = -0.6; g.add(b, h, mz, tl); for (const sx of [-1, 1]) { const e = new T.Mesh(new T.ConeGeometry(0.09, 0.22, 4), gm(c)); e.position.set(1.22 + sx * 0.13, 2.9, 0.26); const eye = blk(0.06, 0.07, 0.03, '#16161c'); eye.position.set(1.22 + sx * 0.1, 2.68, 0.51); g.add(e, eye) } return g },
+    bracelet: (c = '#d9b46a') => { const g = new T.Group(), b = new T.Mesh(new T.TorusGeometry(0.56, 0.07, 8, 4), gm(c, 0.3)); b.rotation.set(Math.PI / 2, 0, Math.PI / 4); b.position.y = -0.62; g.add(b); return g },
+    // ---- things to hold (in the right hand)
+    hammer: (c = '#8a5a2c', head = '#8d93a3') => { const g = new T.Group(), h = blk(0.14, 1.3, 0.14, c); h.position.y = 0.3; const hd = blk(0.7, 0.34, 0.34, head); hd.position.y = 1.0; g.add(h, hd); return g },
+    sword: (c = '#cfd4dc', grip = '#8a5a2c') => { const g = new T.Group(), b = blk(0.16, 1.9, 0.05, c); b.position.y = 1.1; const gd = blk(0.6, 0.1, 0.14, '#f2c230'); gd.position.y = 0.14; const gp = blk(0.12, 0.4, 0.12, grip); gp.position.y = -0.1; g.add(b, gd, gp); return g },
+    wand: (c = '#22242c', tip = '#ffe14a') => { const g = new T.Group(), b = blk(0.08, 1.2, 0.08, c); b.position.y = 0.4; const s2 = new T.Mesh(new T.OctahedronGeometry(0.16), new T.MeshStandardMaterial({ color: tip, emissive: tip, emissiveIntensity: 1.5 })); s2.position.y = 1.1; g.add(b, s2); return g },
+    phone: (c = '#22242c', screen = '#9ad4ff') => { const g = new T.Group(), b = blk(0.4, 0.74, 0.06, c); b.position.y = 0.22; const sc = new T.Mesh(new T.PlaneGeometry(0.32, 0.6), new T.MeshBasicMaterial({ color: screen })); sc.position.set(0, 0.22, 0.04); g.add(b, sc); return g },
+    book: (c = '#2e9c6a') => { const g = new T.Group(), b = blk(0.62, 0.8, 0.16, c); b.position.y = 0.2; const pg = blk(0.56, 0.74, 0.12, '#f4f1e8'); pg.position.set(0.03, 0.2, 0); g.add(pg, b); b.scale.set(1, 1, 1.2); return g },
+    balloon: (c = '#e8392c') => { const g = new T.Group(), s2 = new T.Mesh(new T.SphereGeometry(0.6, 20, 14), gm(c, 0.25)); s2.scale.y = 1.15; s2.position.y = 3.0; s2.castShadow = true; const st = blk(0.03, 2.4, 0.03, '#f4f4f4'); st.position.y = 1.2; g.add(s2, st); return g },
+    cane: (c = '#7a4f2a') => { const g = new T.Group(), st = blk(0.1, 2.0, 0.1, c); st.position.y = -0.4; const hook = new T.Mesh(new T.TorusGeometry(0.18, 0.05, 8, 16, Math.PI), gm(c)); hook.position.set(0.18, 0.6, 0); g.add(st, hook); return g },
+    lollipop: (c = '#ff5fb0') => { const g = new T.Group(), st = blk(0.06, 0.9, 0.06, '#f4f4f4'); st.position.y = 0.3; const s2 = cyl(0.3, 0.3, 0.1, c, 20); s2.rotation.x = Math.PI / 2; s2.position.y = 0.9; g.add(st, s2); return g },
+    bow: (c = '#ff5fb0') => { const g = new T.Group(); for (const sx of [-1, 1]) { const w = new T.Mesh(new T.ConeGeometry(0.22, 0.4, 4), gm(c)); w.rotation.z = sx * Math.PI / 2; w.position.set(sx * 0.22, 0.72, 0.1); g.add(w) } return g },
+  }
+  const C = { joints: { sh, hip, neck, body }, seed: o.seed ?? [...(o.name ?? 'x')].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 7) % 997, posed: {},
+    /** Put something on, hold something, or add a pet: any name in WEARABLES. Colours are optional, e.g. wear('mask', '#e8792c', '#f4f4f4') for a fox head. */
+    wear(kind, ...colors) { const mk = GEAR[kind]; if (!mk) throw new Error(`wear: unknown "${kind}". Use ${Object.keys(GEAR).join(', ')}.`); const g = mk(...colors)
+      if (ON_BODY.includes(kind)) { g.scale.set(TW / 2, 1, TD); body.add(g) } else if (kind === 'bracelet') parts.armL.add(g); else if (IN_HAND.includes(kind)) { g.scale.setScalar(1.5); g.position.set(0, -0.9, 0.5); g.rotation.x = Math.PI / 2; parts.armR.add(g) } else { g.position.y = 0.56; neck.add(g) }
+      return g },
+    root, parts, name: o.name ?? 'someone', standing: true, airborne: false, allow: [], face: null,
+    setFace(name) { const n = faceFor(C.identity ?? 'classic', name); if (n !== C.face) { C.face = n; C.emotion = name; show() } },   // v3.8: through the character's face identity (facepair.js): the same face design in every shot
+    /** eyes shut for a moment (the acting layer blinks everyone on their own rhythm) */
+    blink(on) { if (on !== blinkOn) { blinkOn = on; show() } },
+    /**
+     * Lip-sync. m = { open, wide, round } (0..1, from mouthAt() in lipsync.js) while this character is speaking, or null.
+     * The mouth snaps to a few pixel shapes, so the face is redrawn only when it really changes.
+     */
+    speak(m) {
+      const level = !m || m.open < 0.12 ? 0 : m.open < 0.4 ? 1 : m.open < 0.7 ? 2 : 3
+      const key = level ? `${level}${m.wide > 0.5 ? 'wide' : m.round > 0.2 ? 'round' : 'mid'}` : ''
+      if (key !== talkKey) { talkKey = key; show() }
+    },
+    pose(p = {}) {
+      for (const k in p) if (p[k]) C.posed[k] = 1   // the acting layer (act.js) leaves the parts a scene set alone
+      const set = (g, a) => { if (a) g.rotation.set(-D(a[0] ?? 0), 0, D(a[1] ?? 0)) }
+      set(sh.L, p.armL); set(sh.R, p.armR && [p.armR[0], -(p.armR[1] ?? 0)]); set(hip.L, p.legL); set(hip.R, p.legR && [p.legR[0], -(p.legR[1] ?? 0)])
+      // an arm lifted sideways slides out a little, so its top corner doesn't cut into the torso
+      for (const [g, sx] of [[sh.L, 1], [sh.R, -1]]) g.position.x = sx * (SX + 0.56 * AW * Math.abs(Math.sin(g.rotation.z)))
+      if (p.head) neck.rotation.set(D(p.head[0] ?? 0), D(p.head[1] ?? 0), D(p.head[2] ?? 0))
+      if (p.torso) body.rotation.set(D(p.torso[0] ?? 0) + HUNCH, D(p.torso[1] ?? 0), D(p.torso[2] ?? 0))   // an old body stoops
+    },
+    /** Legs and arms in step. run 0..1 swings wider and leans forward. The body twists against the stride, and dips at
+     * each full stride so the feet stay on the ground (Roblox's walk). */
+    walk(phase, amp = 34, run = 0) { C.walking = true; const W = C.style?.walk ?? {}   // the character's own walk (style.js)
+      if (W.armL || W.armR) { const a = (C.allow ??= []); for (const k of ['armL in torso', 'armR in torso', 'handL in torso', 'handR in torso', 'armL in legL', 'armR in legR', 'handL in legL', 'handR in legR']) { const x = `${C.name}: ${k}`; if (!a.includes(x)) a.push(x) } }   // a hand held on the hip while walking rests on the body
+      // v3.8: callers pass 3.6 x the distance walked; the legs are matched to it so each foot stays planted while the body
+      // passes over it (a 2-stud leg swinging +-amp moves the body 4 * 2 * sin(amp) studs a full stride). 3.6 made the legs
+      // pedal 2.5x too fast for the ground: feet slid, a walk read as a treadmill.
+      amp *= (W.stride ?? 1) / (W.cadence ?? 1); phase *= (2 * Math.PI / (8 * Math.sin(D(Math.max(10, amp))))) / 3.6;   /* a quicker cadence = shorter steps, so the feet stay planted for every walking style */ const a = Math.sin(phase) * amp, ar = Math.abs(D(a)), sw = ((W.armL || W.armR) ? (W.arms ?? 1) : Math.max(0.85, W.arms ?? 1)) * (1 + 0.15 * run)   /* Roblox: the arms swing from the shoulder as far as the legs, opposite them; a style keeps its own size of swing, never a stiff arm (a held pose, like hands in pockets, stays held) */, out = (W.armOut ?? 0) + 2 + 4 * run
+      C.pose({ armL: W.armL ?? [-a * sw, out], armR: W.armR ?? [a * sw, out], legL: [a], legR: [-a], torso: [8 * run + (W.lean ?? 0), Math.sin(phase) * (5 + 3 * run) * (W.twist ?? 1), Math.sin(phase) * (W.sway ?? 0)], head: [-6 * run + (W.head ?? 0), -Math.sin(phase) * 3, -Math.sin(phase) * (W.sway ?? 0) * 0.5] })
+      root.position.y -= Math.max(0, 2 - 2 * Math.cos(ar) - 0.45 * Math.sin(ar)) * root.scale.x   /* the body dips so the lower foot stays on the ground (a lighter dip left a runner floating at full stride) */
+      if (W.bounce) root.position.y += Math.abs(Math.sin(phase)) * W.bounce * root.scale.x },
+    idle(t) { const b = Math.sin(t * 1.7 + (o.seed ?? 0)) * 1.4; C.pose({ armL: [b], armR: [-b], head: [0, Math.sin(t * 0.9 + (o.seed ?? 0)) * 4, 0] }) },
+  }
+  C.body = o.body ?? 'normal'
+  for (const w of o.wear ?? []) C.wear(...[].concat(w))   // wear: ['shades', ['cap', '#d8322c']]
+  C.setFace(o.face ?? 'neutral')
+  return C
+}
+
+// ---------- random people ----------
+const SKINS = ['#f0c39a', '#e6b98f', '#d3ab88', '#c59a74', '#b98b68', '#8a6248', '#6b4a36', '#f4f4f4', '#f5cd30', '#f5cd30', '#b9bcc2', '#7fbf6a', '#6fc7e8']
+const CLOTH = ['#c40808', '#0d69ac', '#2e9c6a', '#f2b233', '#7d5bd6', '#f07a1a', '#e2574c', '#19b6a6', '#ff5fb0', '#3d6fd6', '#5a5d63', '#1c1c22', '#f4f4f4', '#8a5a2c', '#2f5fa8', '#a8404c']
+const LEGS = ['#1c2a4a', '#22242c', '#3a3340', '#4b974b', '#5a5f6a', '#6b4a34', '#a8404c', '#2b2f3c', '#3b3526']
+const HAIRC = ['#231d1c', '#3a2620', '#5b4636', '#b5651d', '#e2491f', '#e9d18a', '#8d8f96', '#c9562a', '#1f1c20']
+/**
+ * A person nobody designed: someone(seed) builds a character whose skin, outfit, colours, hair, hat and shoes all come
+ * from the seed, so a crowd never repeats and no two videos share a face in the street. Any number works as a seed;
+ * the same seed always gives the same person. overrides: any Classic option to force (scale, name, top...).
+ * Returns the character; c.look holds what was picked.
+ */
+export function someone(seed, overrides = {}) {
+  const r = rng(seed * 31 + 7), pick = (a) => a[Math.floor(r() * a.length)]
+  const kind = pick(['tee', 'tee', 'hoodie', 'hoodie', 'jacket', 'zip', 'zip', 'denim', 'plaid', 'suit', 'vest', 'uniform', 'letter', 'stripes', 'stripes'])
+  const color = pick(CLOTH), inner = pick(['#f4f4f4', '#f4f4f4', '#1c1c22', pick(CLOTH)])
+  const top = { kind, color, inner, print: 'none', stripes: r() < 0.5, text: 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789'[Math.floor(r() * 33)], ink: pick(CLOTH), tie: pick(CLOTH) }
+  const pants = { kind: pick(['jeans', 'jeans', 'plain', 'plain', 'plain', 'stripe', 'shorts', 'skirt']), color: pick(LEGS), shoes: pick(['#f2f2f2', '#22242c', '#d8322c', '#6b4a34', undefined]), sole: pick(['#22242c', '#f2f2f2', undefined]) }
+  const hatOnly = r() < 0.3, hair = hatOnly ? { style: 'none' } : { style: pick(['swept', 'messy', 'long', 'bun', 'messy', 'swept']), color: pick(HAIRC), seed: Math.floor(r() * 99) }
+  const look = { name: 'someone' + seed, skin: pick(SKINS), top, pants, hair, scale: 0.86 + r() * 0.26, seed, body: r() < 0.4 ? 'normal' : ['long', 'bun'].includes(hair.style) ? pick(['woman', 'r15woman', 'girl']) : pick(['man', 'r15', 'boy']), ...overrides }
+  const c = Classic(look), worn = []
+  if (hatOnly || r() < 0.18) { const h = pick(['cap', 'beanie', 'hardhat', 'fedora', 'cowboy', 'tophat', 'cap', 'beanie']); if (look.hair.style === 'none' || h === 'cap' || h === 'beanie') { c.wear(h, pick(CLOTH)); worn.push(h) } }
+  if (r() < 0.22) { const g = pick(WEAR.face.concat('headphones', 'bow', 'clips', 'flower')); c.wear(g); worn.push(g) }
+  if (r() < 0.1 && !worn.length) { const g = pick(['ears', 'bunny', 'headband']); c.wear(g); worn.push(g) }
+  if (r() < 0.3) { const g = pick(['necklace', 'scarf', 'bag', 'backpack', 'badge', 'bowtie', 'bracelet']); c.wear(g, pick(CLOTH)); worn.push(g) }
+  c.look = { ...look, worn }
+  return c
+}
