@@ -1,0 +1,446 @@
+// Directing helpers: the things every scene needs, so a scene is only its story. See api.md.
+//   create:  await loadFonts(); box(...); sign(...)
+//   update:  const d = direct(env, cast)   -> d.show, d.cam, d.closeUp, d.at, d.cut, d.hop, d.gest, d.pop, d.talk, d.big, d.done
+//   overlay: captions(env)
+import { seatIssues } from './seating.js'
+import { T, D, cl } from './core.js'
+import { clearSpot, fits, camClear, smartCam, camInside, navPath, along, groundAt, ballistic, solids } from './game.js'
+import { burstAt, resetBursts } from './burst.js'
+import { familyOf, act, smooth, unclip, playEmote, EMOTES } from './act.js'
+import { collisions as collisionsOf } from './check.js'
+import { mouthAt } from './lipsync.js'
+import { prop } from './props.js'
+import { report, banner } from './check.js'
+import { loadSurfaces } from './places.js'
+
+/** Load the caption font. Call once at the top of create(). */
+/** The face pack (faces/pack.json + its PNGs): loaded once, then every face is drawn from it. */
+async function loadFacePack() {
+  if (globalThis.FK_FACEPACK !== undefined || globalThis.FK_PIXEL_FACES) return
+  try { const pack = await (await fetch('/faces/pack.json')).json(), img = {}, names = new Set()
+    for (const f of Object.values(pack.faces)) for (const n of f) if (n) names.add(n)
+    for (const l of Object.values(pack.talk)) for (const n of l) names.add(n)
+    const cat = await fetch('/faces/catalog.json').then((r) => r.json()).catch(() => null)   // v3.8: every eyes / mouth / decal piece, tagged by mood (facepair.js)
+    if (cat) for (const k of ['eyes', 'mouths', 'decals']) for (const v of Object.values(cat[k])) { names.add(v.file); if (v.blink) names.add(v.blink) }
+    if (cat) for (const l of Object.values(cat.talk)) for (const n of l) names.add(n)
+    await Promise.all([...names].map((n) => new Promise((ok) => { const im = new Image(); im.onload = () => { img[n] = im; ok() }; im.onerror = ok; im.src = `/faces/${n}` })))
+    globalThis.FK_FACEPACK = { pack, img, cat } } catch { globalThis.FK_FACEPACK = null }
+}
+export async function loadFonts() {
+  await loadFacePack()
+  for (const [w, f] of [['600', 'SemiBold'], ['700', 'Bold']]) { const ff = new FontFace('Montserrat', `url(/fonts/Montserrat-${f}.ttf)`, { weight: w }); await ff.load(); document.fonts.add(ff) }
+  try { const lf = new FontFace('Lilita One', 'url(/fonts/LilitaOne-Regular.ttf)'); await lf.load(); document.fonts.add(lf) } catch { console.log('caption font LilitaOne-Regular.ttf missing: captions fall back to Montserrat') }   // the game caption font
+  await loadSurfaces() // the photo textures for world(), indoor() and texturize()
+}
+export const mat = (color, rough = 0.8) => new T.MeshStandardMaterial({ color, roughness: rough })
+/** A block: size w (x), h (y), d (z), centred at x, y, z inside parent. */
+export function box(parent, w, h, d, color, x, y, z) { const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat(color)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m }
+/** A flat sign w x h studs with words on it. Lines are split with \n. The text is shrunk until it fits. */
+export function sign(text, w, h, bg = '#111', fg = '#fff', size = 90) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = Math.round((1024 * h) / w); const g = c.getContext('2d'), lines = String(text).split('\n')
+  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height)
+  const fits = () => { g.font = `700 ${size}px Montserrat, sans-serif`; return lines.every((l) => g.measureText(l).width <= c.width * 0.9) && lines.length * size * 1.2 <= c.height * 0.92 }
+  while (!fits() && size > 12) size -= 4
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'
+  lines.forEach((l, i) => g.fillText(l, c.width / 2, c.height / 2 + (i - (lines.length - 1) / 2) * size * 1.2))
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace
+  const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: t })); m.userData.text = true; (globalThis.FK_SIGNS ??= []).push(m)   // captions keep off it (captionY)
+  return m
+}
+
+/** Screen boxes [x0, y0, x1, y1] (0-1) of every sign the camera sees right now. */
+function signBoxes(camera, scene) {
+  const out = [], v = new T.Vector3(), fwd = camera.getWorldDirection(new T.Vector3())
+  for (const m of globalThis.FK_SIGNS ?? []) {
+    let o = m, shown = true, root = m; while (o) { if (!o.visible) shown = false; root = o; o = o.parent } if (!shown || root !== scene) continue
+    const g = m.geometry.parameters ?? {}, hw = (g.width ?? 1) / 2, hh = (g.height ?? 1) / 2; let x0 = 1, y0 = 1, x1 = 0, y1 = 0, front = 0
+    for (const [a, b] of [[-hw, -hh], [hw, -hh], [-hw, hh], [hw, hh]]) { v.set(a, b, 0); m.localToWorld(v); if (v.clone().sub(camera.position).dot(fwd) <= 0.1) continue; front++; v.project(camera); const x = (v.x + 1) / 2, y = (1 - v.y) / 2; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+    if (front && x1 > 0 && x0 < 1 && y1 > 0 && y0 < 1) out.push([x0, y0, x1, y1])
+  }
+  return out
+}
+/** Where the caption goes this shot: its own height unless a sign is there, then the nearest free height. Chosen once per shot (no jumping between words). */
+function captionY(env, want, halfH, halfW) {
+  const { camera, state } = env; if (!camera) return want
+  const cp = camera.position, prev = state.capCam
+  if (prev && Math.hypot(cp.x - prev.x, cp.y - prev.y, cp.z - prev.z) < 2.5 && state.capWant === want) { state.capCam = cp.clone(); return state.capY }
+  const boxes = env.scene ? signBoxes(camera, env.scene) : [], hits = (y) => boxes.some(([x0, y0, x1, y1]) => x0 < 0.5 + halfW && x1 > 0.5 - halfW && y0 < y + halfH && y1 > y - halfH)
+  let y = want; if (hits(want)) y = [want, 0.15, 0.24, 0.8, 0.72, 0.32, 0.88].find((c) => !hits(c)) ?? want
+  state.capCam = cp.clone(); state.capWant = want; state.capY = y; return y
+}
+
+/** Walking on the spot: legs walking while the body stays put reads as a moonwalk. Compares this frame with the last one. */
+function onTheSpot(cast, t, shot) {
+  const seen = (window.FK_WALK ??= {}), out = []
+  for (const c of cast) { if (!c.root.visible || !c.walking || c.treadmill || c.walkingIn || c.root.userData.extra || /^(npc|walker)\d/.test(c.name)) continue   // extras never block a video; the engine's own walk-in settles its stride to a stop on purpose
+    const p = c.root.position, prev = seen[c.name]; seen[c.name] = { t, shot, x: p.x, z: p.z }
+    if (prev && prev.shot === shot && t > prev.t && t - prev.t < 0.1 && Math.hypot(p.x - prev.x, p.z - prev.z) / (t - prev.t) < 0.4) out.push(`CLIP: ${c.name} walks on the spot (use d.walk, which moves them the way they face)`) }
+  return out
+}
+/** Vehicles in the frame check: a vehicle may not pass through another vehicle or a person. Only what the camera can see counts. */
+let _b2, _fr, _pm
+/** v3.8: a story thing (made from parts or a model, standing in the scene, not in anyone's hands) never passes through a person. */
+function thingClips(scene, cast) {
+  const out = [], things = (scene.userData.storyThings ??= []); if (!things.length) scene.traverse((o) => { if (o.userData.storyThing) things.push(o) })
+  if (!scene.userData.storyThingsAt || scene.children.length !== scene.userData.storyThingsAt) { things.length = 0; scene.traverse((o) => { if (o.userData.storyThing) things.push(o) }); scene.userData.storyThingsAt = scene.children.length }
+  const bp = new T.Box3(), bt = new T.Box3()
+  for (const g of things) { if (!g.visible || g.userData.heldNow) continue; let vis = true; for (let q = g; q; q = q.parent) if (!q.visible) { vis = false; break } if (!vis) continue
+    bt.setFromObject(g).expandByScalar(-0.15); if (bt.isEmpty()) continue
+    for (const c of cast) { if (!c.root.visible || c.riding) continue; for (const k of ['torso', 'legL', 'legR']) { const pt = c.parts[k]; if (!pt) continue; bp.setFromObject(pt); if (bp.intersectsBox(bt) && !(c.allow ?? []).includes(`${c.name}: in ${g.userData.storyThing}`)) { out.push(`CLIP: ${c.name} passes through the ${g.userData.storyThing}`); break } } } }
+  return out
+}
+function vehicleClips(scene, cast, camera, key = '') {
+  if (!scene) return []
+  // The town's own traffic and passers-by never refuse a video: one of them clashing in a shot (a bus through a parked van,
+  // a walker inside an ice-cream truck) is taken out of that whole shot instead (remembered by shot from the check, so it is
+  // gone from the shot's first frame in the drawing: no pop). Only the story's own people and vehicles are reported.
+  const BG = (globalThis.FK_BGOUT ??= {}), gone = (BG[key] ??= []), bgPerson = (c) => c.root.userData.extra || /^(npc|walker)/.test(c.name), story = (o) => o.userData.carried || o.userData.storyDrive
+  for (const o of scene.userData.bgHidden ?? []) o.visible = true; scene.userData.bgHidden = []
+  const hide = (o, id) => { if (!gone.includes(id)) gone.push(id); o.visible = false; scene.userData.bgHidden.push(o) }
+  _b2 ??= new T.Box3(); _fr ??= new T.Frustum(); _pm ??= new T.Matrix4() // made on first use: three.js arrives with setThree()
+  camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm)
+  const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true }
+  const cars = []; for (const o of (scene.userData.topVehicles ??= (() => { const a = []; scene.traverse((o) => { if (o.userData.vehicle && !(() => { for (let q = o.parent; q; q = q.parent) if (q.userData.vehicle) return true })()) a.push(o) }); return a })())) { if (shown(o)) {   /* a model inside a vehicle is the same vehicle; the list is made once */   /* a model inside a vehicle is the same vehicle */ const b = new T.Box3().setFromObject(o); b.expandByScalar(-0.25); if (_fr.intersectsBox(b)) cars.push([o, b]) } }
+  const out = [], TV = scene.userData.topVehicles, vid = (o) => 'v' + TV.indexOf(o)
+  for (const id of gone) { if (id[0] === 'v') { const o = TV[+id.slice(1)]; if (o?.visible) { o.visible = false; scene.userData.bgHidden.push(o) } } else { const c = cast.find((q) => 'p:' + q.name === id); if (c?.root.visible) { c.root.visible = false; scene.userData.bgHidden.push(c.root) } } }
+  const live = cars.filter(([o]) => o.visible)
+  for (let i = 0; i < live.length; i++) { if (!live[i][0].visible) continue
+    for (let j = i + 1; j < live.length; j++) if (live[j][0].visible && live[i][1].intersectsBox(live[j][1])) { const A = live[i][0], B = live[j][0]
+      if (!story(B)) hide(B, vid(B)); else if (!story(A)) { hide(A, vid(A)); break } else out.push(`CLIP: a ${A.userData.vehicle} and a ${B.userData.vehicle} pass through each other`) }
+    if (!live[i][0].visible) continue
+    for (const c of cast) { if (!c.root.visible || c.riding) continue; for (const k of ['torso', 'legL', 'legR']) { const pt = c.parts[k]; if (!pt) continue; _b2.setFromObject(pt); if (live[i][1].intersectsBox(_b2)) { if (bgPerson(c)) hide(c.root, 'p:' + c.name); else if (!story(live[i][0])) hide(live[i][0], vid(live[i][0])); else out.push(`CLIP: ${c.name} is inside a ${live[i][0].userData.vehicle}`); break } } }
+  }
+  return out
+}
+
+/**
+ * People inside the world: a body standing in a hedge, a fence, a wall, a bush, a lamp post, a house or a model prop.
+ * The world (world(), indoor()) is measured once; model props (not vehicles) every frame, since scenes move them.
+ * Someone meant to lean on, sit in or stand in something (a bed, a chair, a doorway) sets c.touching = true for that frame.
+ */
+function propClips(scene, cast, camera) {
+  if (!scene) return []
+  scene.updateMatrixWorld(true) // before the first render every matrix is still at the origin
+  const inside = (o, key) => { for (let p = o; p; p = p.parent) if (p.userData[key]) return p; return null }
+  const shown = (o) => { for (let p = o; p; p = p.parent) if (p.visible === false) return false; return true } // a hidden prop (its group hidden) is not a wall
+  const keep = (o) => o.isMesh && shown(o) && !inside(o, 'carried') && !(o.material?.transparent && o.material?.depthWrite === false) && !inside(o, 'photoTree') && !inside(o, 'vehicle') && !inside(o, 'skyDome') && !inside(o, 'shell') && !cast.some((c) => inside(o, 'castRoot') === c.root)
+  const boxOf = (o) => { const b = new T.Box3().setFromObject(o), sz = b.getSize(new T.Vector3()); if (!((sz.y > 0.5 || b.min.y > 0.4) && b.max.y > 0.4 && b.min.y < 4 && sz.x < 80 && sz.z < 80)) return null; const sy = Math.min(0.12, sz.y * 0.25); b.min.x += 0.12; b.max.x -= 0.12; b.min.z += 0.12; b.max.z -= 0.12; b.min.y += sy; b.max.y -= sy; return b }   /* a desk or table top (a thin slab at table height) counts too, never shrunk to nothing */
+  if (!scene.userData.solids) { const list = []; scene.traverse((o) => { if (keep(o) && inside(o, 'world') && (!inside(o, 'model') || inside(o, 'fixed'))) { const b = boxOf(o); if (b) list.push([b, o.userData.tex && o.userData.tex !== 'none' ? o.userData.tex : 'part of the set', o, !inside(o, 'building') && !!inside(o, 'outdoor')]) } }); scene.userData.solids = list
+    // a grid of 16-stud cells, so each body part is only tested against the things right next to it (with several places in a story the list runs to tens of thousands)
+    const G = new Map(); for (const e of list) { const b = e[0]; for (let ix = Math.floor(b.min.x / 16); ix <= Math.floor(b.max.x / 16); ix++) for (let iz = Math.floor(b.min.z / 16); iz <= Math.floor(b.max.z / 16); iz++) { const k = ix + ',' + iz; if (!G.has(k)) G.set(k, []); G.get(k).push(e) } } scene.userData.solidGrid = G }
+  const near = (pb) => { const G = scene.userData.solidGrid, out = new Set(); for (let ix = Math.floor(pb.min.x / 16); ix <= Math.floor(pb.max.x / 16); ix++) for (let iz = Math.floor(pb.min.z / 16); iz <= Math.floor(pb.max.z / 16); iz++) for (const e of G.get(ix + ',' + iz) ?? []) out.add(e); return out }
+  const live = []; for (const o of (scene.userData.liveModels ??= (() => { const a = []; scene.traverse((o) => { if (o.isMesh && inside(o, 'model') && !inside(o, 'fixed')) a.push(o) }); return a })())) { if (keep(o)) { const b = boxOf(o); if (b) live.push([b, `the ${inside(o, 'model').userData.model}`]) } }   // the models that can move are listed once, measured every frame (a full scan of the scene every frame was slow with several places)
+  // rule: a piece of an outdoor world (a hedge, a post, a house, a tree of world()) that someone stands inside steps aside
+  // for that frame, like moving a set piece; only what can't be moved (a room's furniture, a building, a prop) is refused
+  for (const o of scene.userData.standCuts ?? []) { o.visible = true; o.userData.standCut = false } scene.userData.standCuts = []
+  const out = [], pb = new T.Box3()
+  for (const c of cast) { if (!c.root.visible || c.touching || c.riding || c.airborne || c.sitting || c.lying) continue
+    for (const k of ['torso', 'legL', 'legR']) { const pt = c.parts[k]; if (!pt) continue; pb.setFromObject(pt).expandByScalar(-0.1); for (const e of near(pb)) if (e[2] && e[2].visible && e[3] && e[0].intersectsBox(pb)) { e[2].visible = false; e[2].userData.standCut = true; scene.userData.standCuts.push(e[2]) } } }
+  for (const c of cast) { if (!c.root.visible || c.touching || c.riding || c.airborne || c.sitting || c.lying) continue
+    for (const k of ['torso', 'legL', 'legR']) { const pt = c.parts[k]; if (!pt) continue; pb.setFromObject(pt).expandByScalar(-0.1)
+      const hit = [...near(pb)].find(([b, , o]) => (!o || o.visible) && b.intersectsBox(pb)) ?? live.find(([b]) => b.intersectsBox(pb))
+      if (hit) { out.push(`CLIP: ${c.name} stands inside the world (${hit[1]} at x ${hit[0].getCenter(new T.Vector3()).x.toFixed(1)}, z ${hit[0].getCenter(new T.Vector3()).z.toFixed(1)}): in story.json, use another place or frame for this shot`); break } } }
+  return out
+}
+
+/**
+ * Call first in update(). It hides and resets every character in `cast` (they breathe by default), then returns the
+ * helpers below. env is update()'s argument; state must hold `mouth` (from loadMouth()) for lip-sync.
+ */
+// ---- getting in and out of a car (one timeline, played forward or backward). Door side: the car's left (-x local).
+// timings from Sketchbook (MIT, swift502): in = reach 0.583 s (door 0.30-0.50) + sit down 0.583 + close from inside 0.75 (door 0.40-0.60);
+// out = door 0-0.2, stand up and step out 0.583, close from outside 0.833 (door 0.30-0.50)
+const OPEN = 0.583, SLIDE = 0.583, CLOSE = 0.75, OUT_OPEN = 0.2, OUT_CLOSE = 0.833
+function carPoint(car, lx, lz) { const a = car.rotation.y, p = car.position; return [p.x + lx * Math.cos(a) + lz * Math.sin(a), p.z - lx * Math.sin(a) + lz * Math.cos(a)] }
+/** v3.8 a route whose first step doubles back (stepping round a post at the start) loses that step: the walk sets off the
+ * way it is going (the body flipped 139 degrees). A copy: the route finder's cached route stays as it is. */
+function cleanStart(route) { if (route.length <= 2) return route; const ox = route[route.length - 1][0] - route[0][0], oz = route[route.length - 1][1] - route[0][1], ol = Math.hypot(ox, oz) || 1, fx = route[1][0] - route[0][0], fz = route[1][1] - route[0][1], fl = Math.hypot(fx, fz) || 1
+  if (fl < 2.6 && (fx * ox + fz * oz) / (fl * ol) < 0.35) { const r2 = route.slice(); r2.splice(1, 1); r2.noRoute = route.noRoute; return r2 } return route }
+export function direct(env, cast) {
+  const { camera, state, globalT: t, raw, words, index = 0 } = env, lineStart = t - raw
+  const log = (window.FK_EVENTS = []) // what appears on screen this frame; the render turns it into sound effects (audio/sfx-plan.mjs)
+  for (const it of Object.values(state.props ?? {})) it.g.visible = false   // props show on the frames that place them
+  for (const g of Object.values(state.boards ?? {})) g.visible = false   // in-world inserts show only on the frames that ask for them
+  for (const c of cast) { c.root.userData.castRoot = true; if (c.root.userData.extra || /^(npc|walker)/.test(c.name ?? '')) c.root.userData.bgPerson = true; c.mirror = false; c.walkingIn = false; c.enteringRoom = null; c.leaving = false; c.touching = false; c.standOn = 0; c.talking = false; c.voicing = false; c.facingItem = false; c.root.scale.y = c.root.scale.x; c.root.visible = false; c.root.rotation.set(0, 0, 0); c.airborne = false; c.walking = false; c.standing = true; c.speak(null); c.pose({ legL: [0], legR: [0], torso: [0, 0, 0] }); c.idle(t); c.posed = {}; c.emoting = null; c.sitting = false; c.seat = null; c.still = false; c.authored = false; c.facesAway = false; c.walkingIn = false }
+  resetBursts(env.scene); state.alive = []; state.shakes = []; state.allowEmpty = false; state.cards = []; state.framing = []
+  state.insert = null; state.big = null; state.camSmart = null; state.dof = null; state.look = [0, 0, 0]; state.tone = 'none'
+  const bare = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const speaking = words.some((w) => raw >= w.start && raw < w.end)
+  /** The getIn / getOut timeline (see d.getIn). */
+  const seatTimeline = (c, car, te, from, face, speed, out) => {
+    const U = car.userData, hw = U.halfW ?? 2.5, sc = U.scale ?? 1, yaw = car.rotation.y, deg = (yaw * 180) / Math.PI, door = U.door
+    const sd = U.side ?? -1, seatL = U.seatAt ?? [-hw * 0.38, -0.3 * sc], [dx, dz] = carPoint(car, sd * (hw + 1.7), seatL[1] + 0.4 * sc), [sx, sz] = carPoint(car, seatL[0], seatL[1])   /* sd: which side the driver's door is on */, seatTop = car.position.y + (U.seatY ?? 0.9)
+    const sm = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x) }
+    let walkT = 0
+    if (!out && from) { walkT = Math.max(0.4, Math.hypot(dx - from[0], dz - from[1]) / speed) }
+    // in: walk -> open -> slide in -> close -> seated.  out: seated -> open -> slide out -> close -> standing by the door
+    const k = out ? te : te - walkT
+    if (!out && te < walkT) { const u = te / walkT, x = from[0] + (dx - from[0]) * u, z = from[1] + (dz - from[1]) * u, ry = (Math.atan2(dx - from[0], dz - from[1]) * 180) / Math.PI
+      d.show(c, x, car.position.y + 0.2, z, ry, face); c.walk(te * 3.6 * speed); door?.(0); return { seated: false } }
+    const O = out ? OUT_OPEN : OPEN, C = out ? OUT_CLOSE : CLOSE, opening = k < O, sliding = k >= O && k < O + SLIDE, closing = k >= O + SLIDE
+    const lin = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)))
+    door?.(out ? (opening ? k / O : sliding ? 1 : 1 - lin(k - O - SLIDE, 0.3, 0.5)) : (opening ? lin(k, 0.3, 0.5) : sliding ? 1 : 1 - lin(k - O - SLIDE, 0.4, 0.6)))
+    const ease = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)))   // easeInOutSine, like theirs
+    const s = out ? (sliding ? 1 - ease((k - O) / SLIDE) : opening ? 1 : 0) : (sliding ? ease((k - O) / SLIDE) : opening ? 0 : 1)   // 0 standing at the door .. 1 in the seat
+    const x = dx + (sx - dx) * s, z = dz + (sz - dz) * s, ry = deg - sd * 90 * (1 - s)
+    if (s > 0.98 && U.closed) { d.show(c, x, car.position.y + 0.2, z, deg, face); c.root.visible = false; c.riding = true; c.airborne = true; state.allowEmpty = true; return { seated: true, out: false } }   /* a closed cabin (dark glass): the rider is inside, unseen */
+    if (s > 0.98) { d.sit(c, x, seatTop, z, deg, face); c.pose({ armL: [62, 0], armR: [62, 0] }); c.riding = true; c.airborne = true; return { seated: true, out: false } }   /* in the seat, hands on the wheel, seen through the glass */
+    d.show(c, x, car.position.y + 0.2, z, ry, face); c.touching = true; c.riding = true; c.airborne = s > 0.02   /* part in, part out: not a clash with the car or the floor */
+    c.pose({ legL: [90 * s, 4], legR: [90 * s, 4], armL: opening && !out ? [70 * sm(k / O), 12] : [6, 0], armR: [6, 0] }); c.root.position.y -= 2.45 * c.root.scale.x * s * 0.35
+    if (out && k >= O + SLIDE + C) { d.show(c, dx, car.position.y + 0.2, dz, deg - sd * 90, face); return { seated: false, out: true } }
+    return { seated: false, out: out && closing }
+  }
+  const d = {
+    /** Seconds since the current sub-shot started (set by cut). */
+    u: raw, n: 0, t0: 0,
+    /** Show a character at x, y, z, turned ry degrees (0 = facing the camera side, +z), with a face. */
+    show(c, x, y, z, ry = 0, face = 'neutral') { c.root.visible = true; c.root.position.set(x, y, z); c.root.rotation.y = D(ry); c.setFace(face); return c },
+    /**
+     * Walk: show a character at x, y, z at the start of this sub-shot, turned ry degrees, and move them the way they face
+     * at `speed` studs a second (4 walk, 9 run), legs in step. Use this for anyone walking; c.walk() alone walks on the spot.
+     */
+    walk(c, x, y, z, ry = 0, face = 'neutral', speed = 4) { const a = D(ry), s = speed * d.u, run = Math.min(1, Math.max(0, (speed - 4.5) / 3.5)); d.show(c, x + Math.sin(a) * s, y, z + Math.cos(a) * s, ry, face); c.walk(t * 3.6 * speed, 34 + 12 * run, run); return c },
+    /** Place the camera. dof = distance to the subject for a soft background, or null for a sharp frame. */
+    /** Place the camera, never behind a wall or prop: if one sits between camera and subject, it swings round or pulls in
+     * (game.js camClear). d.camFree(...) takes the camera exactly where you put it (a deliberate shot through something). */
+    camFree(pos, look, fov = 44, dof) { d.free = true; d.cam(pos, look, fov, dof); d.free = false },
+    /** Let this person keep their back to the camera in this shot on purpose (walking away, hiding, looking out a window). */
+    away(c) { c.facesAway = true },
+    /** Keep this line as one shot: no automatic cuts (a long held moment on purpose). */
+    hold() { d.holdShot = true },
+    /** This shot's camera stays exactly still (by default every shot drifts: a slow push-in with a slight arc). */
+    noDrift() { d.drift = false },
+    cam(pos, look, fov = 44, dof) {
+      globalThis.FK_CAMLOOK = look   // v3.8: what the lens looks at this frame (the street's traffic keeps out of the line from the lens to it)
+      { const Q = globalThis.FK_PAIR; if (Q && !d.free && !state.insert) { const [ax, az] = Q.a, [bx, bz] = Q.b, cr = (bx - ax) * (pos[2] - az) - (bz - az) * (pos[0] - ax)
+          if (cr < 0) { const lx = bx - ax, lz = bz - az, ll = Math.hypot(lx, lz) || 1, ux = lx / ll, uz = lz / ll, px = pos[0] - ax, pz = pos[2] - az, t2 = px * ux + pz * uz, fx = ax + ux * t2, fz = az + uz * t2; pos = [2 * fx - pos[0], pos[1], 2 * fz - pos[2]] } } }   // v3.8 the 180-degree rule per pair: the camera stays on the side where the place's left person (cast order) is screen-left; a camera across the line is mirrored back
+      if (!d.free) state.lastCam = [pos.slice(), look.slice(), fov]; d.camSet = true
+      if (!d.inShot) { const n = d.autoPart(); if (n > 0) { const dx = pos[0] - look[0], dy = pos[1] - look[1], dz = pos[2] - look[2], k = n % 2 ? 0.84 : 0.94, a = (n % 2 ? 1 : -1) * (index % 2 ? -0.42 : 0.42), ca = Math.cos(a), sa = Math.sin(a)
+        pos = [look[0] + (dx * ca - dz * sa) * k, look[1] + dy * k, look[2] + (dx * sa + dz * ca) * k] } }   // playbook pacing for hand-placed cameras: round to a new side and a little closer on each automatic cut (never close enough to crop heads)
+      d.inShot = false
+      { const hs = env.scene && (env.scene.userData.heightFns ??= (() => { const f = []; env.scene.traverse((o) => { if (o.userData.heightAt) f.push(o.userData.heightAt) }); return f })()); if (hs?.length) { const gy = Math.max(...hs.map((h) => h(pos[0], pos[2]))); if (pos[1] < gy + 2.5) pos = [pos[0], gy + 2.5, pos[2]] } }   // hills: the lens never goes under the ground
+      if (!d.free && env.scene) {   // indoors: the camera stays inside the room it films (pulled in along its line toward the subject); the near wall is cut away anyway
+        const rb = (env.scene.userData.roomBoxes ??= (() => { const out = []; env.scene.updateMatrixWorld(true); env.scene.traverse((o) => { const B = o.userData.building; if (B) for (const rm of B.rooms) { const bx = new T.Box3(); for (const [x, z] of [[rm.x0, rm.z0], [rm.x1, rm.z0], [rm.x0, rm.z1], [rm.x1, rm.z1]]) for (const y of [rm.y, rm.y + 11.2]) bx.expandByPoint(B.root.localToWorld(new T.Vector3(x, y, z))); out.push(bx) } }); return out })())
+        const L = new T.Vector3(...look), room = rb.find((b) => b.containsPoint(L) && cast.some((c) => c.root.visible && b.containsPoint(c.root.getWorldPosition(new T.Vector3()).add(new T.Vector3(0, 2, 0)))))   /* only when someone filmed is in that room: a shot of the building from outside stays outside */
+        d.filmInside = !!room
+        if (room) { const inner = room.clone(); inner.min.x += 0.8; inner.max.x -= 0.8; inner.min.z += 0.8; inner.max.z -= 0.8; inner.min.y += 1; inner.max.y -= 2.6;   /* inside the room itself, under the ceiling (a lens outside the wall filmed the room from the garden; one at the ceiling lifted the ceiling off) */ const P0 = new T.Vector3(...pos); if (!inner.containsPoint(P0)) { let lo = 0, hi = 1; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (inner.containsPoint(L.clone().lerp(P0, m))) lo = m; else hi = m } const q = L.clone().lerp(P0, lo); pos = [q.x, q.y, q.z] } } }
+      if (!d.free && env.scene) {   // the clear view is worked out once per shot from the shot's own spot, so the camera never hops between frames
+        const walker = cast.find((c) => c.root.visible && c.enteringRoom && Math.hypot(c.root.position.x - look[0], c.root.position.z - look[2]) < 5)
+        if (walker && walker.enteringSpot) {   // an entrance: one camera set-up inside the room they walk into (aimed where they arrive), then it only pans to follow them
+          const ek = `${index}:${d.n}:enter`, ec = (state.camClearCache ??= {}); if (!(ek in ec)) { const sp = walker.enteringSpot, lk = [sp[0], (sp[1] ?? 0) + 3.2, sp[2]], back = [lk[0] + (pos[0] - look[0]), lk[1] + (pos[1] - look[1]), lk[2] + (pos[2] - look[2])]
+            ec[ek] = smartCam(env.scene, back, lk, { room: walker.enteringRoom, subj: { pos: new T.Vector3(sp[0], sp[1] ?? 0, sp[2]), yaw: 0, head: new T.Vector3(sp[0], (sp[1] ?? 0) + 4.4, sp[2]), root: walker.root }, keep: [], hfov: 40 }) ?? back }   // it must see where they arrive (nobody in the way)
+          pos = ec[ek].slice(); state.camSmart = { pos: pos.slice(), look: look.slice() } }
+        else {
+        const cc = (globalThis.FK_CAMCACHE ??= {}), sk = `${index}:${d.n}`, home = (cc[sk + ':at'] ??= []), near0 = home.find((h) => Math.hypot(h[0] - pos[0], h[1] - pos[1], h[2] - pos[2]) < 4), key = `${sk}:${(near0 ?? (home.push(pos.slice()), pos)).map((v) => v.toFixed(1)).join(',')}`   /* the angle is chosen once per shot and kept while the subject moves about (steps in, is knocked back, walks a few steps): re-chosen only 4 studs away, so the camera never jumps mid-shot */
+        if (!(key in cc)) {   // the smart camera (game.js smartCam): the best clear place round the subject, facing them, inside their room
+          const Lv = new T.Vector3(...look), wp = new T.Vector3(); let sb = null, sd = 5; for (const c of cast) { if (!c.root.visible) continue; c.root.getWorldPosition(wp); const dd = Math.hypot(wp.x - Lv.x, wp.z - Lv.z); if (dd < sd) { sd = dd; sb = c } }
+          const rbx = sb?.enteringRoom ?? (d.filmInside ? (env.scene.userData.roomBoxes ?? []).find((b) => b.containsPoint(Lv)) : null)
+          const asp = camera.aspect || 9 / 16, hfov = (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * asp) * 180) / Math.PI, pf = Math.atan2(look[0] - pos[0], look[2] - pos[2]), keep = []
+          for (const c of cast) { if (!c.root.visible) continue; const k = c.root.getWorldPosition(new T.Vector3()); let da = Math.atan2(k.x - pos[0], k.z - pos[2]) - pf; da = ((da + Math.PI * 3) % (Math.PI * 2)) - Math.PI; if (Math.abs(da) < ((hfov / 2) * Math.PI) / 180 && Math.hypot(k.x - look[0], k.z - look[2]) < 25 && !c.root.userData.extra && !/^(npc|walker)\d/.test(c.name)) keep.push(k) }   // the people the planned shot shows
+          if (!keep.length) for (const c of cast) { if (!c.root.visible || c.root.userData.extra || /^(npc|walker)\d/.test(c.name)) continue; const k = c.root.getWorldPosition(new T.Vector3()); const inRm = (env.scene.userData.roomBoxes ?? []).find((b) => b.containsPoint(new T.Vector3(...look))); if (inRm ? inRm.containsPoint(k.clone().setY(k.y + 2)) : Math.hypot(k.x - look[0], k.z - look[2]) < 14) keep.push(k) }   // a shot of a place (an arrival) still shows the people there (in a room: whoever is in that room)
+          const others = cast.filter((c) => c.root.visible && c !== sb && !c.root.userData.extra).map((c) => c.root.getWorldPosition(new T.Vector3()))
+          const headOf = (c) => c.root.getWorldPosition(new T.Vector3()).add(new T.Vector3(0, 4.4 * c.root.scale.x, 0)), keepHeads = cast.filter((c) => c.root.visible && keep.some((k) => k.distanceTo(c.root.getWorldPosition(new T.Vector3())) < 0.1)).map((c) => [headOf(c), c.root])
+          const q = smartCam(env.scene, pos, look, { keep, hfov, others, keepHeads, room: rbx ?? null, subj: sb ? { pos: sb.root.getWorldPosition(new T.Vector3()), yaw: sb.root.rotation.y, head: sb.root.getWorldPosition(new T.Vector3()).add(new T.Vector3(0, 4.4 * sb.root.scale.x, 0)), root: sb.root } : null, profile: !!sb?.facingItem && !sb.sitting }) ?? camClear(env.scene, pos, look, { inside: !!d.filmInside })
+          cc[key] = q === pos ? null : [q[0] - pos[0], q[1] - pos[1], q[2] - pos[2], 0]   // plain numbers: the check pass hands this to every drawing page
+          if (cc[key]) { const want = Math.hypot(pos[0] - look[0], pos[2] - look[2]), got = Math.hypot(q[0] - look[0], q[2] - look[2]); if (got < want * 0.85) cc[key][3] = Math.min(1.25, want / Math.max(1, got))   /* the playbook's lens: never wider than 1.25x the planned one */ } }   // closer than planned (a small room): a wider lens keeps the same framing
+        const off = cc[key]; if (off) { pos = [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]]; if (off[3]) fov = Math.min(84, (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * off[3]) * 180) / Math.PI) } state.camSmart = { pos: pos.slice(), look: look.slice() } } }
+      // cheat to the camera (TV staging): someone working at something (a stove, a sink, a desk) whose back would face the
+      // lens turns up to 70 degrees toward it, still at the piece; the face reads, the action still reads
+      { const Lv = new T.Vector3(...look), wp = new T.Vector3(); for (const c of cast) { if (!c.root.visible || !c.facingItem || c.sitting) continue; c.root.getWorldPosition(wp); if (Math.hypot(wp.x - Lv.x, wp.z - Lv.z) > 5) continue
+          const yaw = c.root.rotation.y, toCam = Math.atan2(pos[0] - wp.x, pos[2] - wp.z); let dlt = ((toCam - yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI
+          if (Math.abs(dlt) > Math.PI / 2) c.root.rotation.y = yaw + Math.sign(dlt) * Math.min(Math.abs(dlt) - Math.PI / 2 + 0.35, (70 * Math.PI) / 180) } }
+      let roll = 0
+      if (d.drift !== false && !state.insert) {   // the OG camera (measured on the channel's best shorts, videos/reference/1-y210lB0DE): EVERY shot zooms in 5-13 % (about 1 in 5 punches in 18-26 %), eases out, pans and rolls a little, and the direction flips from shot to shot; some shots sit on a Dutch tilt
+        const u = Math.max(0, d.u), h = (k) => { const x = Math.sin((index + 1) * 127.1 + (d.n + 1) * 311.7 + k * 74.7) * 43758.5453; return x - Math.floor(x) }
+        const e = Math.min(u, 3) / 0.9 * (1 - 0.12 * Math.min(1, u / 0.9)), flip = (index + d.n) % 2 ? 1 : -1   // measured on the OG: a steady glide the whole shot (about 10 % of the move per tenth), only a light settle; never a snap then a stop
+        const dx = pos[0] - look[0], dz = pos[2] - look[2], dist = Math.hypot(dx, dz) || 1, close = dist < 13 * (d.subject?.root.scale.x ?? 1)   // close shots never punch (the head would leave the frame)
+        const zoom = h(1) < 0.1 ? -(0.04 + 0.06 * h(2)) : close ? 0.03 + 0.04 * h(2) : h(1) > 0.9 ? 0.16 + 0.08 * h(2) : 0.03 + 0.07 * h(2)   // measured on 4 OG videos: median +4-6 %, ~10 % punch in, ~10 % pull out
+        fov = fov / (1 + zoom * e)
+        const tr = flip * (0.025 + 0.03 * h(3)) * dist * e, px = dz / dist, pz = -dx / dist, lift = (h(4) < 0.6 ? 0.025 : -0.015) * dist * e   // a sideways slide (truck), not an orbit: people keep facing the same way
+        pos = [pos[0] + px * tr, pos[1] + lift, pos[2] + pz * tr]; look = [look[0] + px * tr * 0.6, look[1], look[2] + pz * tr * 0.6]
+        const dutch = h(5) < 0.4 ? flip * (4 + 4 * h(6)) : 0
+        roll = (dutch + flip * (1 + 2.5 * h(7)) * e) * Math.PI / 180 }
+      if (!d.free && env.scene && Object.entries(globalThis.FK_CAMCACHE ?? {}).some(([k, v]) => v && !k.endsWith(':at') && k.startsWith(`${index}:${d.n}:`)) && !(state.camLog ??= {})[`${index}:${d.n}`]) { { state.camLog[`${index}:${d.n}`] = 1; void (`CAM MOVED: line ${index + 1}: something stood between the camera and the subject, so the camera moved to a clear view. Check that still; d.camFree(...) keeps your spot.`) } } if (dof === undefined) { const dd = Math.hypot(pos[0] - look[0], pos[1] - look[1], pos[2] - look[2]); dof = globalThis.FK_NATURAL && dd < 20 ? dd : null } /* the game look is sharp everywhere like the OG shorts; the natural look softens close backgrounds */ camera.fov = fov; camera.near = 0.1; camera.far = 900; camera.updateProjectionMatrix(); camera.position.set(...pos); camera.lookAt(...look); if (roll) camera.rotateZ(roll); globalThis.FK_LOOK = look; state.dof = dof; state.look = look },
+    /**
+     * Walk to a spot AROUND obstacles (game.js navPath: walls, props, cars, houses): from [x, z] to [x, z] at floor y,
+     * starting `delay` seconds into the sub-shot, at `speed` (4 walk, 9 run). Turns at the corners, legs in step with
+     * the ground covered, stops and stands on arrival. Returns { arrived }.
+     */
+    walkTo(c, from, to, face = 'neutral', speed = 4, y = 0, delay = 0, avoid = null) {
+      const s = c.root.scale.x, others = avoid ? avoid.filter(([ox, oz]) => Math.hypot(ox - to[0], oz - to[1]) > 1.5 && Math.hypot(ox - from[0], oz - from[1]) > 1.5) : cast.filter((o) => o !== c && o.root.visible && !o.riding && !o.walking && !o.root.userData.bgPerson).map((o) => [o.root.position.x, o.root.position.z, 1.1 * o.root.scale.x]).filter(([ox, oz]) => Math.hypot(ox - to[0], oz - to[1]) > 1.5 && Math.hypot(ox - from[0], oz - from[1]) > 1.5), route = cleanStart(navPath(env.scene, from[0], from[1], to[0], to[1], s, y, others))   /* round the people standing in the way (never through a body); someone at the start or the end mark is not in the way */, dist = speed * Math.max(0, d.u - delay), p = along(route, dist)
+      const ah = along(route, dist + 1.4), bh = along(route, Math.max(0, dist - 1.4)), sy = Math.hypot(ah.x - bh.x, ah.z - bh.z) > 0.4 ? Math.atan2(ah.x - bh.x, ah.z - bh.z) : p.yaw   /* v3.8: face along the smoothed path (1.4 studs behind to 1.4 ahead): corners and small detours turn the body gradually, never a snap */
+      d.show(c, p.x, y, p.z, (sy * 180) / Math.PI, face); if (!p.done && d.u > delay) { const run = Math.min(1, Math.max(0, (speed - 4.5) / 3.5)); c.walk(3.6 * dist / s, 34 + 12 * run, run) }   /* v3.8: at running speed a real run (longer swing, lean, arms), not a fast walk */ const total = route.reduce((a, q, k) => (k ? a + Math.hypot(q[0] - route[k - 1][0], q[1] - route[k - 1][1]) : 0), 0), n2 = route.length, endYaw = n2 > 1 ? (Math.atan2(route[n2 - 1][0] - route[n2 - 2][0], route[n2 - 1][1] - route[n2 - 2][1]) * 180) / Math.PI : null; return { arrived: p.done, noRoute: !!route.noRoute, left: total - dist, since: (dist - total) / Math.max(0.1, speed), endYaw }   /* since: seconds since they arrived; endYaw: the way they were walking (the arrival turn eases from it) */
+    },
+    /**
+     * A fall (or a throw) as real motion with gravity, landing on whatever is really below (a roof, a car, a loaf; game.js
+     * groundAt) with a squash and bounces. o: { x, y0, z, vx, vy, vz (studs/s), g (60 = a quick fall; 25 = slow motion),
+     * at: a word of this line or seconds into it, or { global: seconds of the video } for a fall that spans lines,
+     * landY (skip the auto ground), faces: [air, landing, after] }. Arms go up in the air like the game. Returns the motion.
+     */
+    fall(c, o = {}) {
+      const t0 = typeof o.at === 'object' ? o.at.global : lineStart + (typeof o.at === 'string' ? d.at(o.at) : o.at ?? 0), tt = t - t0
+      const key = `fall:${c.name}:${t0.toFixed(2)}:${o.x},${o.y0},${o.z},${o.vx ?? 0},${o.vz ?? 0}`, cache = (state.fallCache ??= {})
+      if (!(key in cache)) { let landY = o.landY ?? groundAt(env.scene, o.x, o.z, (o.y0 ?? 0) - 0.05)
+        if (o.landY === undefined && (o.vx || o.vz)) { const m = ballistic(1e3, { ...o, landY }); landY = groundAt(env.scene, m.x, m.z, (o.y0 ?? 0) - 0.05) } cache[key] = landY }
+      const m = ballistic(Math.max(0, tt), { ...o, landY: cache[key] }), [fa, fl, fafter] = o.faces ?? ['scream', 'dizzy', 'happy']
+      if ((o.vy ?? 0) > 1 && tt < 0 && tt > -0.18) { const w = 1 + tt / 0.18, k = Math.sin(w * Math.PI / 2); d.show(c, o.x, o.y0 ?? 0, o.z, o.turn ?? 0, (o.faces ?? [])[0] ?? 'determined'); c.touching = true
+        c.pose({ armL: [-28 * k, 10], armR: [-28 * k, 10], torso: [14 * k, 0, 0], head: [-8 * k, 0, 0] }); c.root.scale.y = c.root.scale.x * (1 - 0.13 * k); return m }   // a jump crouches first
+      if (tt < 0 && tt > -(o.slip ?? 0.45) && !o.noSlip && !((o.vy ?? 0) > 1)) { d.show(c, o.x, o.y0 ?? 0, o.z, o.turn ?? 0, 'scared'); c.airborne = true; c.touching = true; const w = 1 + tt / (o.slip ?? 0.45)
+        c.pose({ armL: [120 + Math.sin(t * 24) * 50, 40], armR: [120 - Math.sin(t * 24) * 50, 40] }); c.root.rotation.z = Math.sin(t * 13) * 0.18 * w; c.root.rotation.x = 0.15 * w; return m }   // the slip before the fall
+      if (tt >= 0) d.auto('swoosh', t0, `${key}:go`, -8); if (m.landed) d.auto('pop', t - m.after, `${key}:land`, -2)
+      { const drop = (o.y0 ?? 0) - cache[key]; if (m.landed) burstAt(env.scene, 'puff', m.after, [m.x, cache[key] + 0.3, m.z], { size: Math.min(2.4, 0.9 + drop * 0.08), seed: 11 })   // automatic: dust where they land
+        if ((o.vy ?? 0) > 1 && tt >= 0) burstAt(env.scene, 'puff', tt, [o.x, (o.y0 ?? 0) + 0.2, o.z], { size: 0.9, n: 6, seed: 12 }) }   // and where a jump takes off
+      d.show(c, m.x, m.y, m.z, o.turn ?? 0, !m.landed ? fa : m.after < 0.5 ? fl : fafter)
+      c.airborne = m.air; c.touching = true; if (m.landed && !m.air && cache[key] > 0.05) c.standOn = cache[key]; (state.alive ??= []).push({ c, m, tt, drop: (o.y0 ?? 0) - cache[key] })   // standing on a roof / car: not 'floating'
+      if (m.air) c.pose({ armL: [170, 12], armR: [170, 12], legL: [Math.sin(t * 14) * 25, 4], legR: [-Math.sin(t * 14) * 25, 4] })
+      if (m.squash) { c.root.scale.y = c.root.scale.x * (1 - m.squash) }
+      return m
+    },
+    /** A jump from [x, y, z] to [x, y, z] (onto a car, over a fence, off a roof) peaking `height` above the start, at a word
+     * or seconds into the line. Same landing as fall(). */
+    jump(c, from, to, at = 0, { height = 3, g = 60, turn, faces, dur } = {}) {
+      if (to[1] == null) to = [to[0], groundAt(env.scene, to[0], to[2]), to[2]]   // land on whatever is there (a car roof, a wall top)
+      const peak = Math.max(from[1], to[1]) + height, vy = dur ? (to[1] - from[1]) / dur + (g * dur) / 2 : Math.sqrt(2 * g * (peak - from[1])), tl = dur ?? (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * (from[1] - to[1])))) / g   // dur: land exactly dur seconds later; else peak `height` above the higher end
+      return d.fall(c, { x: from[0], y0: from[1], z: from[2], vx: (to[0] - from[0]) / tl, vz: (to[2] - from[2]) / tl, vy, g, at, landY: to[1], turn: turn ?? (Math.atan2(to[0] - from[0], to[2] - from[2]) * 180) / Math.PI, faces: faces ?? ['happy', 'grin', 'happy'] })
+    },
+    /** A full-frame insert shot for this sub-shot (call it in the shot instead of placing the camera on the world):
+     * 'clock' big red digits on black ("11:59"), 'phone' a dark timer pill ("23:59:58"), 'note' a paper note in a serif
+     * face (text with \n), 'sign' a bold printed sign (opts.color: '#d8322c' red caps, '#2e9c4a' green). Drawn in overlay. */
+    /** A real thing, not words: d.prop('gold star', { on: dad }) puts a procedural prop (props.js PROPS) on a person at its
+     * place (hand, chest, head) or opts.at, or at opts.pos [x, y, z]; it pops in with a bounce and a sparkle the first time. */
+    prop(name, o = {}) {
+      const P = (state.props ??= {}), key = name + '|' + (o.key ?? '') + '|' + (o.on?.name ?? '')
+      if (!P[key]) { const g = prop(name, o); env.scene.add(g); P[key] = { g, born: env.globalT - Math.max(0, d.u) } }   // it appears when the shot starts
+      const it = P[key], g = it.g; g.visible = true; g.userData.frame = env.globalT
+      const where = o.at ?? g.userData.at, c = o.on; g.userData.heldBy = c && where === 'hand' ? c.name : null
+      const age0 = env.globalT - it.born, k0 = Math.min(1, age0 / 0.25), pop0 = Math.max(0.01, 1 + 1.7 * Math.pow(k0 - 1, 3) + 0.7 * Math.pow(k0 - 1, 2))
+      const onBody = () => { c.root.updateMatrixWorld(true); let p
+        if (where === 'hand') { if (!c.posed?.armR) c.pose({ armR: [70, 6] }); c.root.updateMatrixWorld(true)
+          // v3.8: the hand that is not up at the face (a hand shading the eyes, a hand at the mouth): a held thing never sits on the face
+          const hc0 = c.parts.head.getWorldPosition(new T.Vector3()), tipOf = (a) => c.parts[a].localToWorld(new T.Vector3(0, -1.3, 0.2)), atFace = (q) => q.y > hc0.y - 1.0 * c.root.scale.x && Math.hypot(q.x - hc0.x, q.z - hc0.z) < 1.8 * c.root.scale.x
+          p = tipOf('armR'); if (atFace(p) && c.parts.armL && !atFace(tipOf('armL'))) p = tipOf('armL') }
+        else if (where === 'head') { p = c.parts.head.getWorldPosition(new T.Vector3()); p.y += 2.4 * c.root.scale.x }
+        else if (where === 'floor') { p = c.root.position.clone(); const f = c.root.rotation.y; p.x += Math.sin(f) * 2.2; p.z += Math.cos(f) * 2.2 }
+        else { const f = c.root.rotation.y, tb = new T.Box3().setFromObject(c.parts.torso), tc = tb.getCenter(new T.Vector3()), half = Math.min(tb.max.x - tb.min.x, tb.max.z - tb.min.z) / 2; p = new T.Vector3(tc.x + Math.sin(f) * (half + 0.12), tc.y + (tb.max.y - tb.min.y) * 0.15, tc.z + Math.cos(f) * (half + 0.12)) }   // chest: on the front surface of the top, a little high
+        g.position.copy(p); g.rotation.set(0, c.root.rotation.y, 0); g.scale.setScalar(c.root.scale.x * (where === 'chest' ? 0.55 : 1) * (o.size ?? 1))
+        if (where === 'hand') { g.updateMatrixWorld(true); const hb = new T.Box3().setFromObject(c.parts.head), gb = new T.Box3().setFromObject(g), hc = hb.getCenter(new T.Vector3()), gc = gb.getCenter(new T.Vector3()), gs = gb.getSize(new T.Vector3())
+          if (gb.max.y > hb.min.y + 0.1 && gb.min.y < hb.max.y - 0.1 && Math.hypot(gc.x - hc.x, gc.z - hc.z) < Math.max(gs.x, gs.z) / 2 + 1.6 * c.root.scale.x) g.position.y -= gb.max.y - hb.min.y + 0.1 }   // still at face height near the face (a big cake): down below the chin
+        g.scale.multiplyScalar(pop0) }
+      // v3.8: on a person it is placed now AND again after the final pose (a spin, an acted gesture, easing): it stays in the
+      // hand through every move (it floated where the hand had been before the spin)
+      if (c) { onBody(); (globalThis.FK_AFTERPOSE ??= []).push(onBody) }
+      else if (o.pos) { g.position.set(...o.pos); g.scale.multiplyScalar(pop0) }
+      const age = age0
+      if (where === 'head') { g.position.y += Math.sin(env.globalT * 3) * 0.15; g.rotation.y = Math.atan2(camera.position.x - g.position.x, camera.position.z - g.position.z) }
+      if (age < 0.05 && !it.burst) { it.burst = true; d.burst?.('sparkle', d.t0 + d.u, [g.position.x, g.position.y, g.position.z], { size: 1.2 }) }
+      return g },
+    /** The insert shot as a real thing: the prop on its owner, the camera close on it with the owner in frame (clear view). */
+    /** The camera as an operator: the first angle round a person (front first) with no wall, furniture or other person between
+     * the lens and the points that must show (e.g. a sign and the holder's chest). Remembered per shot so it never jumps. */
+    clearAngle(c, pts, dist, key) { const memo = (state.clearAng ??= {}), k2 = `${index}:${d.n}:${key}`; if (memo[k2] != null) return memo[k2]
+      const blockers = solids(env.scene).filter((b) => !b.cut), others = cast.filter((x) => x !== c && x.root.visible).map((x) => new T.Box3().setFromObject(x.root)), f0 = c.root.rotation.y, hit = new T.Vector3()
+      let best = f0; for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.2, -2.2, Math.PI]) { const a = f0 + off, dirv = new T.Vector3(Math.sin(a), 0, Math.cos(a))
+        const blocked = pts.some((pt) => { const ray = new T.Ray(pt, dirv); return blockers.concat(others).some((b) => { if (b.containsPoint(pt)) return false; const h = ray.intersectBox(b, hit); return h && h.distanceTo(pt) > 0.9 && h.distanceTo(pt) < dist }) })
+        if (!blocked) { best = a; break } }
+      return (memo[k2] = best) },
+    thing(name, o = {}) { const c = o.on ?? d.subject ?? cast.find((x) => x.root.visible && !x.root.userData.extra); const g = d.prop(name, { ...o, on: c })
+      const p = g.position.clone(), dist = 8.5 * (c?.root.scale.x ?? 1), f = c ? d.clearAngle(c, [p.clone(), c.parts.head.getWorldPosition(new T.Vector3())], dist, 'thing:' + name) : 0, dir = new T.Vector3(Math.sin(f), 0, Math.cos(f)), k = 1 + 0.08 * Math.min(1, d.u / 1.2)
+      d.cam([p.x + dir.x * dist / k, p.y + 2.6, p.z + dir.z * dist / k], [p.x, p.y + 0.4, p.z], 40); d.auto('click', t - d.u, `thing:${name}`); return g },   // from a little above: a seated person's own knees never cover it
+    insert(kind, text, opts = {}) {
+      // a sign held up in the world ONLY when someone holds it: opts.by, or the line says so ("Dad held up a sign");
+      // otherwise the card pops in over the live picture (drawInsert)
+      let who = opts.by ?? null
+      if (!who && (kind === 'sign' || kind === 'note') && words.length) { const low = words.map((w) => w.word.toLowerCase().replace(/[^a-z]/g, ''))
+        for (let v = 0; v < low.length; v++) if (/^(held|holds|holding|hold|raised|raises|lifted|lifts|showed|shows)$/.test(low[v]) && low.slice(v + 1, v + 5).some((w) => /^(sign|board|card|poster|note|paper|placard)$/.test(w))) {
+          const nm = low[v - 1]; who = cast.find((c) => c.name.toLowerCase() === nm) ?? (/^(he|she|they)$/.test(nm) ? d.subject : null) ?? cast.find((c) => c.root.visible && !c.root.userData.extra && c === d.subject); break } }
+      if (who && env.scene && globalThis.FK_FLAT_INSERTS !== true) {
+        const B = (state.boards ??= {}), key = kind + '|' + text, note = kind === 'note'
+        if (!B[key]) { const g = new T.Group(), face = sign(String(text), note ? 2.4 : 4.6, note ? 3 : 2.8, note ? '#fff6b8' : '#fbf8ee', '#c8392f', 150); face.position.y = 1.6; g.add(face); if (!note) { const stick = new T.Mesh(new T.BoxGeometry(0.22, 2.6, 0.22), new T.MeshStandardMaterial({ color: '#8a5a2c' })); stick.position.y = -0.2; g.add(stick) } g.userData.carried = true; env.scene.add(g); B[key] = g }
+        // the camera works like an operator: angles round the holder (front first), the first with nothing between lens and sign
+        if (who.facingItem) { const f = who.root.rotation.y; who.root.position.x -= Math.sin(f) * 2.8; who.root.position.z -= Math.cos(f) * 2.8; who.root.rotation.y = f + Math.PI }   // they were at a fridge, a stove, a desk: step back from it and turn round, the piece ends up behind them
+        const base = who.root.position.clone(), face0 = who.root.rotation.y, wide = note ? 2.4 : 4.6, hf = Math.atan(Math.tan((40 * Math.PI) / 360) * (camera.aspect || 0.5625)), dist = (wide / 2) / Math.tan(hf) / 0.82
+        const blockers = solids(env.scene).filter((b) => !b.cut), others = cast.filter((c) => c !== who && c.root.visible).map((c) => new T.Box3().setFromObject(c.root))
+        const key2 = `${index}:${d.n}:${key}`, memo = (state.signAngle ??= {}); let ang = memo[key2]
+        if (ang == null) { ang = face0; for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.2, -2.2, Math.PI]) { const a = face0 + off, dirv = new T.Vector3(Math.sin(a), 0, Math.cos(a)), sgn = new T.Vector3(base.x, base.y + 6.5 * who.root.scale.x, base.z), cp = sgn.clone().addScaledVector(dirv, dist), ray = new T.Ray(sgn, dirv), hit = new T.Vector3()
+            const chest = new T.Vector3(base.x, base.y + 3.4 * who.root.scale.x, base.z), ray2 = new T.Ray(chest, dirv), hit2 = new T.Vector3()
+            const hitBox = (b) => { const h = ray.intersectBox(b, hit), h2 = ray2.intersectBox(b, hit2); return (h && h.distanceTo(sgn) > 1.6 && h.distanceTo(sgn) < dist) || (h2 && h2.distanceTo(chest) > 1.9 && h2.distanceTo(chest) < dist) }   /* clear at the sign AND at the holder's chest */
+            if (!blockers.some(hitBox) && !others.some(hitBox)) { ang = a; break } } memo[key2] = ang }
+        who.root.rotation.y = ang; who.facingItem = false; if (kind === 'sign') who.pose({ armR: [168, 8] }); who.root.updateMatrixWorld(true)
+        const at = who.parts.armR.localToWorld(new T.Vector3(0, -1.04, 0)); at.y += note ? 0.4 : 1.2
+        const g = B[key]; g.visible = true; g.position.copy(at); g.rotation.set(0, ang, 0)
+        const dir = new T.Vector3(Math.sin(ang), 0, Math.cos(ang)), k = 1 + 0.07 * Math.min(1, d.u / 1.2)
+        d.camFree([at.x + dir.x * dist / k, at.y + 0.2, at.z + dir.z * dist / k], [at.x, at.y - 0.6, at.z], 40); state.dof = dist
+        d.auto('click', t - d.u, `insert:${kind}:${text}`); return }
+      if (!d.camSet && state.lastCam) d.camFree(...state.lastCam)   // the card pops over the shot before it: the scene keeps playing behind
+      state.insert = { kind, text, u: d.u, ...opts }; d.auto('click', t - d.u, `insert:${kind}:${text}`) },
+    /** (engine) log a sound at a time in the video: the planner places it (Mr omi: every visible event sounds). */
+    auto(name, atG, key, gain = 0) { if (atG < 1e8) log.push({ kind: 'sfx', key: `auto:${key}`, at: atG, name, gain, pitch: 0, what: key }) },
+    /** Someone sitting on a seat (a sofa, a chair, a bench, a car seat) whose top is at y: legs forward, body on the seat. */
+    sit(c, x, y, z, turn = 0, face = 'neutral') { d.show(c, x, y - 2.45 * c.root.scale.x, z, turn, face); c.pose({ legL: [90, 4], legR: [90, 4] }); c.touching = true; c.airborne = true; c.sitting = true; return c },
+    /**
+     * A game emote: wave, point, cheer, laugh, dance, dance2, shrug, facepalm, clap, nod, no, think, cry, stomp, flex, bow,
+     * scratch, salute, jacks, look. Starts at a word of this line or seconds into it ({ global: s } for the video's clock),
+     * eases in and back out by itself. dur: seconds (dance, dance2 and jacks keep going as long as you give them).
+     * Call it every frame, after d.show(c, ...). Returns true while it plays.
+     */
+    emote(c, name, at = 0, dur) { if (!EMOTES[name]) throw new Error(`d.emote: unknown "${name}". Use ${Object.keys(EMOTES).join(', ')}.`)
+      const t0 = typeof at === 'object' ? at.global : lineStart + (typeof at === 'string' ? d.at(at) : at); return playEmote(c, name, t - t0, dur) },
+    /** Hold this person exactly as posed this frame: no automatic acting on them (a frozen moment, a statue, a dead faint). */
+    still(c) { c.still = true },
+    /** Cards the top series use (drawn over the picture, under nothing else). Call them in the shot they belong to.
+     * d.title('THE FINISH LINE', 'PART 1')  the series title, top of the first 2-3 s
+     * d.tag(c, 'MRS. PIKE', 'since 1994')   a name tag over someone when they are introduced (follows them)
+     * d.label('EVERY NIGHT AT', '11:58')     a glowing in-world label: a time, a count ("PILES", "212"), a place name
+     * d.end('PART 2', 'FOLLOW SO YOU DON\'T MISS IT')   the last 1.5 s: the series hook */
+    title(text, sub) { state.cards.push({ k: 'title', text, sub, u: raw }) },
+    tag(c, text, sub) { state.cards.push({ k: 'tag', c, text, sub, u: d.u }) },
+    label(text, big) { state.cards.push({ k: 'label', text, big, u: d.u }) },
+    end(text, sub) { state.cards.push({ k: 'end', text, sub, u: d.u }) },
+    /** Seconds of the video for a word of this line, seconds into it, or { global: seconds } (for things that span lines). */
+    when(at) { return typeof at === 'object' && at ? at.global : lineStart + (typeof at === 'string' ? d.at(at) : at ?? 0) },
+    /** A one-shot effect at [x, y, z] when `at` comes: 'sparkle' | 'puff' | 'debris' | 'notes' | 'feathers' | 'confetti'.
+     * opts: { n, size, color, spread, floor, seed } (burst.js). Call it every frame of the shot, like everything else. */
+    burst(kind, at, pos, opts = {}) { const g = d.when(at); burstAt(env.scene, kind, t - g, pos, opts); if (t >= g) d.auto({ sparkle: 'ting', puff: 'pop', debris: 'drop', notes: 'pop', feathers: 'swoosh', confetti: 'pop', poof: 'pop', hearts: 'ting', dizzy: 'ting' }[kind], g, `burst:${kind}:${g.toFixed(2)}`, kind === 'feathers' ? -8 : kind === 'poof' ? -1 : -3) },
+    /** Something appears: a white poof cloud covers the spot, it is there at full size when the cloud thins, glowing
+     * yellow dots scatter (the game look; it never visibly scales up). obj: a group or model; size: its normal scale. */
+    appear(obj, at, { size = 1, pos } = {}) {
+      const a = t - d.when(at); if (pos) obj.position.set(...pos)
+      if (a < 0.1) { obj.visible = false } else { obj.visible = true; const q = Math.min(1, (a - 0.1) / 0.18); obj.scale.setScalar(Math.max(0.001, size * (1 + 0.08 * Math.sin(q * Math.PI)))) }
+      if (a < 0) return; d.auto('pop', d.when(at), `appear:${obj.uuid}`, -1)
+      const p = obj.position; burstAt(env.scene, 'poof', a, [p.x, p.y + 1.1 * size, p.z], { size: 1.3 * size }); if (a < 0.1) return
+      if (!obj.userData.ownMats) { obj.traverse((o) => { if (o.isMesh && o.material) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone() }); obj.userData.ownMats = true }   // its own materials: the glow lights only this one
+      const glow = Math.max(0, 1 - a / 0.5); obj.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) m?.emissive?.setRGB(glow, glow, glow) })
+    },
+    /** Something vanishes: shrinks away in a puff of dust + a few sparkles. Hidden after. */
+    vanish(obj, at, { size = 1 } = {}) {
+      const a = t - d.when(at), p = obj.position; if (a < 0) { obj.visible = true; obj.scale.setScalar(size); return } d.auto('pop', d.when(at), `vanish:${obj.uuid}`)
+      obj.visible = a < 0.1; obj.scale.setScalar(size)   // gone behind the poof cloud
+      burstAt(env.scene, 'poof', a, [p.x, p.y + 1 * size, p.z], { size: 1.3 * size })
+    },
+    /** A quick camera shake when `at` comes (an impact, a slam): strength in studs (0.3 small, 0.8 big), dies in `dur` s. */
+    shake(at, strength = 0.4, dur = 0.35) { state.shakes.push([d.when(at), strength, dur]) },
+    /** Knock something over when `at` comes: mode 'tip' (falls over on its side, a small bounce) or 'fly' (thrown with
+     * spin in direction dir [dx, dz], landing on the ground). obj: a group standing on y = its base. */
+    knock(obj, at, { dir = [1, 0], mode = 'tip', dist = 6, height = 3 } = {}) {
+      const a = t - d.when(at), L = Math.hypot(dir[0], dir[1]) || 1, ux = dir[0] / L, uz = dir[1] / L
+      obj.userData.base ??= obj.position.clone(); const b = obj.userData.base; obj.position.copy(b); obj.rotation.set(0, obj.rotation.y, 0)
+      if (a <= 0) return
+      d.auto(mode === 'tip' ? 'drop' : 'break', d.when(at), `knock:${obj.uuid}`, mode === 'tip' ? 0 : -2)
+      burstAt(env.scene, 'puff', a, [b.x, b.y + 0.8, b.z], { size: 1.2, n: 7 }); if (mode === 'fly') burstAt(env.scene, 'debris', a, [b.x, b.y + 1, b.z], { floor: b.y, n: 6, size: 0.8 })   // automatic dust (and bits)
+      if (mode === 'tip') { const k = Math.min(1, a / 0.38), ang = (Math.PI / 2) * (k * k) - (a > 0.38 && a < 0.6 ? Math.sin(((a - 0.38) / 0.22) * Math.PI) * 0.12 : 0)
+        obj.rotation.x = uz * ang; obj.rotation.z = -ux * ang; obj.position.x = b.x + ux * Math.sin(ang) * 0.6; obj.position.z = b.z + uz * Math.sin(ang) * 0.6 }
+      else { const m = ballistic(a, { x: b.x, y0: b.y, z: b.z, vx: ux * dist, vz: uz * dist, vy: Math.sqrt(2 * 60 * height), g: 60, landY: b.y }); obj.position.set(m.x, m.y, m.z); const sp = m.landed ? Math.min(1, m.after * 3) : 1; obj.rotation.x = uz * (m.landed ? Math.PI / 2 : a * 9); obj.rotation.z = -ux * (m.landed ? Math.PI / 2 : a * 9) * sp }
+    },
+    /** A car driving a route [[x, z], ...] (keep to the road lanes), from `at`: speeds up (accel), turns smoothly at the
+     * corners, brakes to a stop at the end; wheels spin if the model has them. y = road height (-0.2). Returns { stopped }. */
+    drive(car, route, at, { speed = 10, accel = 8, y = -0.2 } = {}) {
+      const a = Math.max(0, t - d.when(at)), total = route.slice(1).reduce((s_, p, i) => s_ + Math.hypot(p[0] - route[i][0], p[1] - route[i][1]), 0)
+      const ta = speed / accel, da = (speed * ta) / 2, cruise = Math.max(0, total - 2 * da), tc = cruise / speed, T_ = 2 * ta + tc
+      const dist = a < ta ? (accel * a * a) / 2 : a < ta + tc ? da + speed * (a - ta) : a < T_ ? total - (accel * (T_ - a) ** 2) / 2 : total
+      const p = along(route, dist), q = along(route, Math.min(total, dist + 2.5)), yaw = Math.atan2(q.x - p.x, q.z - p.z) || p.yaw   // look ahead: turns ease in
+      car.position.set(p.x, y, p.z); car.rotation.y = yaw
+      { // the car feels driven: wheels roll with the distance, the front ones steer into the bend, the body squats when it
+        // speeds up, dives when it brakes, leans out of corners and bobs a little (our cars; Polyfork wheels below)
+        const U = car.userData, v = a < ta ? accel * a : a < ta + tc ? speed : a < T_ ? accel * (T_ - a) : 0, sm = (x) => Math.max(0, Math.min(1, x)) ** 2 * (3 - 2 * Math.max(0, Math.min(1, x)))
+        const lon = a < ta ? accel * (1 - sm((a - ta + 0.25) / 0.25)) : a < ta + tc ? -accel * sm((a - ta - tc + 0.3) / 0.3) : a < T_ ? -accel * (1 - sm((a - T_ + 0.15) / 0.3)) : 0
+        const back = along(route, Math.max(0, dist - 2.5)), ahead = q, turn = Math.atan2(Math.sin(Math.atan2(ahead.x - p.x, ahead.z - p.z) - Math.atan2(p.x - back.x, p.z - back.z)), Math.cos(Math.atan2(ahead.x - p.x, ahead.z - p.z) - Math.atan2(p.x - back.x, p.z - back.z))), curv = dist > 0.1 ? turn / 2.5 : 0
