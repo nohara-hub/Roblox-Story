@@ -1,7 +1,7 @@
 // Blocky Story loader service worker (v1)
 // Pehli baar site/part-00..36 (base64 zip ke hisse) download karke unzip karta hai,
 // saari app files Cache Storage mein daalta hai, phir app/* cache se serve karta hai.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'blocky-story-' + VERSION;
 const PARTS = 37;
 const SCOPE = self.registration.scope; // e.g. https://nohara-hub.github.io/Roblox-Story/
@@ -55,6 +55,22 @@ function b64ToBytes(b64) {
 }
 
 // ---- ZIP parse (central directory) + deflate-raw decompress ----
+const FIX_CSS = `
+@media(orientation:landscape){
+#app:has(#stageWrap){display:grid;grid-template-columns:auto minmax(0,1fr) 290px;grid-template-rows:auto minmax(0,1fr)}
+#app:has(#stageWrap)>header{grid-area:1/1;padding:4px;gap:4px}
+#app:has(#stageWrap)>header .logo,#app:has(#stageWrap)>header h1{display:none}
+#app:has(#stageWrap)>header button{min-height:44px;padding:4px 8px;font-size:13px}
+#app:has(#stageWrap)>.toolbar{grid-area:1/2/2/4;padding:4px;gap:3px;min-width:0}
+#app:has(#stageWrap)>.toolbar button{flex:1 0 auto;min-height:44px;padding:4px 3px;font-size:11px;border-radius:9px}
+#app:has(#stageWrap)>#stageWrap{grid-area:2/1/3/3}
+#app:has(#stageWrap)>.panel{grid-area:2/3;max-height:none;min-height:0}
+#app:has(#stageWrap):not(:has(>.panel))>#stageWrap{grid-column:1/-1}
+.sideBtns{flex-direction:row;gap:5px}
+.sideBtns button{min-height:40px;padding:6px 9px;font-size:13px}
+}
+`;
+
 async function unzipToCache(zipBytes, cache) {
   const dv = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
   // End of central directory dhoondo (aakhri 64KB mein signature 0x06054b50)
@@ -102,6 +118,14 @@ async function unzipToCache(zipBytes, cache) {
         bytes = new Uint8Array(await new Response(stream).arrayBuffer());
       } else {
         throw new Error('zip method samajh nahi aaya: ' + e.method);
+      }
+      // FIX v3: phone ghumana (screen naam takra raha tha) + ek-line landscape layout
+      if (/^assets\/index-.*\.js$/.test(e.name)) {
+        bytes = new TextEncoder().encode(new TextDecoder().decode(bytes)
+          .replace(/[\w$]+\.orientation\?\.lock/g, 'window.screen.orientation?.lock'));
+      }
+      if (/^assets\/index-.*\.css$/.test(e.name)) {
+        bytes = new TextEncoder().encode(new TextDecoder().decode(bytes) + FIX_CSS);
       }
       // App apna sw.js register karne ki koshish karti hai (app/sw.js).
       // Uski jagah ye shim rakho taaki agar wo kabhi register ho jaye to
