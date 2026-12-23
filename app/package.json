@@ -1,0 +1,1 @@
+{"name":"blocky-video-studio","private":true,"version":"1.0.0","type":"module","scripts":{"dev":"vite --host","build":"vite build","preview":"vite preview --host","test:e2e":"node scripts/e2e.mjs"},"dependencies":{"three":"^0.180.0","jszip":"^3.10.1","mp4-muxer":"^5.2.1"},"devDependencies":{"vite":"^7.0.0","puppeteer-core":"^24.0.0"}}
