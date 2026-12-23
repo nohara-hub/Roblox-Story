@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2a6b">
+<title>Blocky Story</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #101736, #1b2a6b); color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center;
+    padding: 24px;
+  }
+  .box { max-width: 420px; width: 100%; }
+  .brick { font-size: 64px; line-height: 1; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+  h1 { font-size: 30px; margin: 14px 0 6px; }
+  p { font-size: 18px; margin: 6px 0; opacity: .92; }
+  .barwrap { height: 14px; background: rgba(255,255,255,.18); border-radius: 8px; overflow: hidden; margin: 20px 0 8px; }
+  .bar { height: 100%; width: 0%; background: #ffd23f; border-radius: 8px; transition: width .3s ease; }
+  #pct { font-size: 16px; opacity: .85; min-height: 22px; }
+  #error { display: none; background: rgba(255,80,80,.16); border: 1px solid rgba(255,120,120,.6);
+           border-radius: 12px; padding: 16px; margin-top: 18px; font-size: 17px; }
+  button {
+    display: none; margin: 18px auto 0; padding: 14px 34px; font-size: 19px; font-weight: 700;
+    border: 0; border-radius: 14px; background: #ffd23f; color: #1b2a6b; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="brick">🧱</div>
+  <h1>Blocky Story</h1>
+  <p id="msg">Blocky Story khul raha hai…</p>
+  <p id="sub" style="font-size:15px;opacity:.75">Pehli baar thoda samay lagega, phir turant khulega.</p>
+  <div class="barwrap"><div class="bar" id="bar"></div></div>
+  <div id="pct"></div>
+  <div id="error"></div>
+  <button id="retry" onclick="location.reload()">🔄 Dobara try karo</button>
+</div>
+<script>
+(function () {
+  var bar = document.getElementById('bar');
+  var pct = document.getElementById('pct');
+  var msg = document.getElementById('msg');
+
+  function fail(text) {
+    var e = document.getElementById('error');
+    e.style.display = 'block';
+    e.textContent = '⚠️ ' + text;
+    document.getElementById('retry').style.display = 'block';
+    msg.textContent = 'Blocky Story nahi khul paya.';
+  }
+
+  if (!('serviceWorker' in navigator)) {
+    fail('Ye browser purana hai. Chrome ka naya version use karo.');
+    return;
+  }
+  if (!window.isSecureContext) {
+    fail('Ye page surakshit (https) link se kholo.');
+    return;
+  }
+
+  navigator.serviceWorker.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (d.type !== 'blocky-progress') return;
+    if (d.phase === 'download') {
+      bar.style.width = Math.round(d.pct * 0.7) + '%';
+      pct.textContent = 'Download ho raha hai… ' + d.pct + '%';
+    } else if (d.phase === 'unzip') {
+      bar.style.width = (70 + Math.round(d.pct * 0.3)) + '%';
+      pct.textContent = 'Taiyaar ho raha hai… ' + d.pct + '%';
+    } else if (d.phase === 'done') {
+      bar.style.width = '100%';
+      pct.textContent = 'Ho gaya! Khul raha hai…';
+    }
+  });
+
+  function ensureViaWorker(reg) {
+    return new Promise(function (resolve, reject) {
+      var worker = reg.active || reg.waiting || reg.installing;
+      if (!worker) { reject(new Error('service worker nahi mila')); return; }
+      var ch = new MessageChannel();
+      var timer = setTimeout(function () { reject(new Error('samay zyada lag gaya')); }, 180000);
+      ch.port1.onmessage = function (e) {
+        clearTimeout(timer);
+        if (e.data && e.data.ok) resolve();
+        else reject(new Error((e.data && e.data.error) || 'load fail ho gaya'));
+      };
+      worker.postMessage({ type: 'blocky-ensure' }, [ch.port2]);
+    });
+  }
+
+  function waitController() {
+    if (navigator.serviceWorker.controller) return Promise.resolve();
+    return new Promise(function (resolve) {
+      var t = setTimeout(resolve, 10000);
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        clearTimeout(t); resolve();
+      });
+    });
+  }
+
+  (async function () {
+    try {
+      var reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      await waitController();
+      // Cache mein app hai ya nahi, pakka karo; nahi hai to worker se load karwao
+      var hit = await caches.match(new URL('app/index.html', location.href).href);
+      if (!hit) {
+        pct.textContent = 'Download shuru ho raha hai…';
+        await ensureViaWorker(reg);
+        hit = await caches.match(new URL('app/index.html', location.href).href);
+        if (!hit) throw new Error('app cache mein nahi aaya');
+      }
+      bar.style.width = '100%';
+      pct.textContent = 'Ho gaya! Khul raha hai…';
+      location.replace('./app/');
+    } catch (err) {
+      console.error(err);
+      fail('Kuch gadbad ho gayi: ' + (err && err.message ? err.message : err) +
+           ' — internet check karke dobara try karo.');
+    }
+  })();
+})();
+</script>
+</body>
+</html>
