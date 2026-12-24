@@ -27,7 +27,7 @@ const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const uid = p => p + Math.random().toString(36).slice(2, 8)
 let toastTimer
-function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', ms) }
+function toast(msg, ms = 3500) { let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.append(t) } t.textContent = msg; t.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', ms) }
 
 // ---------- IndexedDB (projects, settings+key SIRF yahin, audio cache) ----------
 const idb = {
@@ -204,6 +204,23 @@ function makeObject(o) {
   g.traverse(m => m.userData.sel = { kind: 'object', code: o.code })
   return g
 }
+const houseCache = new Map(), pendingPlace = new Set()
+function placePending() { for (const code of [...pendingPlace]) { pendingPlace.delete(code); const h = project.houses.find(x => x.code === code); if (h && freeSpot(h)) rebuildWorld() } }
+let moveMode = false, drag = null
+const boxOf = root => { root.updateMatrixWorld(true); return new THREE.Box3().setFromObject(root) }
+const hit = (a, b, gap = 3) => a.min.x < b.max.x + gap && a.max.x > b.min.x - gap && a.min.z < b.max.z + gap && a.max.z > b.min.z - gap
+// ghar h kisi doosre ghar par chadha ho to sabse paas ki khaali jagah par rakho
+function freeSpot(h) {
+  rebuildWorld()
+  const mine = built.houses.get(h.code); if (!mine) return false
+  const base = boxOf(mine.root), others = project.houses.filter(x => x !== h).map(x => built.houses.get(x.code)).filter(Boolean).map(B => boxOf(B.root))
+  for (let ring = 0; ring < 30; ring++) for (let gx = -ring; gx <= ring; gx++) for (let gz = -ring; gz <= ring; gz++) {
+    if (Math.max(Math.abs(gx), Math.abs(gz)) !== ring) continue
+    const d = new THREE.Vector3(gx * 8, 0, gz * 8), t = base.clone().translate(d)
+    if (!others.some(o => hit(t, o))) { h.x += d.x; h.z += d.z; return ring > 0 }
+  }
+  return false
+}
 function rebuildWorld() {
   if (!scene) return
   if (worldGroup) { scene.remove(worldGroup) }
@@ -213,9 +230,11 @@ function rebuildWorld() {
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.32; ground.receiveShadow = true; worldGroup.add(ground)
   for (const h of project.houses) {
     let B
-    try { B = building({ type: h.type, seed: h.seed, at: [h.x, 0, h.z], turn: (h.turn || 0) * Math.PI / 180, ground: false }) }
+    const key = [h.type, h.seed, h.x, h.z, h.turn || 0, h.scale || 1, h.code, settings.quality].join('|')
+    try { B = houseCache.get(key) || building({ type: h.type, seed: h.seed, at: [h.x, 0, h.z], turn: (h.turn || 0) * Math.PI / 180, ground: false }) }
     catch (e) { console.warn('building fail', h.type, e); const r = indoor({ kind: 'living', at: [h.x, 0, h.z], seed: h.seed }); B = { root: r, rooms: [{ name: 'living room', kind: 'living', center: [h.x, 0, h.z] }], doors: [], route: () => [[h.x, 0, h.z + 18], [h.x, 0, h.z]], outside: [h.x, 0, h.z + 18] } }
     if (h.scale && h.scale !== 1) B.root.scale.setScalar(h.scale)
+    houseCache.set(key, B); if (houseCache.size > 40) houseCache.delete(houseCache.keys().next().value)
     B.root.traverse(m => { if (m.isMesh) { m.castShadow = settings.quality === 'high'; if (!m.userData.sel) m.userData.sel = { kind: 'house', code: h.code }; if (m.userData.cut) built.cutMeshes.push({ mesh: m, house: h.code }) } })
     worldGroup.add(B.root); built.houses.set(h.code, B)
     B.rooms.forEach((rm, i) => built.places.set(`${h.code}-R${i + 1}`, { code: `${h.code}-R${i + 1}`, label: `${h.code} ${rm.name}`, house: h.code, room: rm.name, pos: rm.center }))
@@ -526,7 +545,7 @@ function pickFile(accept, fn) { const i = el('input'); i.type = 'file'; i.accept
 let wantStory = false
 async function tryFullscreenLandscape() {
   try { await document.documentElement.requestFullscreen?.() } catch {}
-  try { await screen.orientation?.lock?.('landscape') } catch {}
+  try { await window.screen.orientation?.lock?.('landscape') } catch {}
 }
 function openProject(p, opts = {}) {
   project = p; syncCounters(p); playT = 0; undoStack = []; redoStack = []; selected = null
@@ -586,7 +605,7 @@ function editorScreen(app) {
   const panel = el('div', 'panel'); panel.id = 'panel'
   if (panelHidden) panel.style.display = 'none'
   app.append(panel)
-  initRenderer(stage); rebuildWorld(); renderPanel()
+  initRenderer(stage); rebuildWorld(); if (pendingPlace.size) { placePending(); changed(false) } renderPanel()
   if (params.get('t')) seek(parseFloat(params.get('t')))
 }
 function menuClip(type) {
@@ -615,14 +634,33 @@ function initRenderer(stage) {
   // touch orbit + pinch + tap select
   const pts = new Map(); let moved = 0, lastPinch = 0
   const dom = renderer.domElement
-  dom.addEventListener('pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0 })
+  const groundPoint = e => { const r = dom.getBoundingClientRect(), rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera); return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()) }
+  dom.addEventListener('pointerdown', e => {
+    pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0
+    if (pts.size > 1) { if (drag) { drag.node.position.copy(drag.from); drag = null } return }
+    if (!moveMode || mode !== 'world' || !selected) return
+    const house = selected.kind === 'house'
+    const node = house ? built.houses.get(selected.code)?.root : built.objects.get(selected.code)
+    const data = (house ? project.houses : project.objects).find(x => x.code === selected.code)
+    const p = groundPoint(e)
+    if (node && data && p && selected.kind !== 'char') { dom.setPointerCapture?.(e.pointerId); drag = { node, data, start: p, from: node.position.clone(), house } }
+  })
   dom.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return
     const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY])
+    if (drag) { const p = groundPoint(e); if (p) { drag.node.position.copy(drag.from).add(p.sub(drag.start)); moved = 99 } return }
     if (pts.size === 1) { const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; moved += Math.abs(dx) + Math.abs(dy); camOrbit.yaw -= dx * 0.008; camOrbit.pitch = Math.max(0.08, Math.min(1.35, camOrbit.pitch + dy * 0.006)); if (!playing) seek(playT) }
     else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (lastPinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
   })
-  const up = e => { if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
+  const up = e => {
+    if (drag) {
+      const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
+      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
+      node.position.copy(from)
+      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
+      return
+    }
+    if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
   dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
   dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
   const loop = now => {
@@ -705,13 +743,14 @@ function renderPanel() {
   ex.innerHTML = `<h3>📤 Video Banao (Download)</h3><p><small>Ek hi kahani se Short (9:16) aur Long (16:9) dono ban sakte hain — upar size chuno. Long video phone par bhaari pade to part-wise banao (Kahani AI screen mein parts hain).</small></p>
     <div class="row"><select id="exAspect"><option value="9:16">📱 Khada 9:16 (Shorts/Reels)</option><option value="16:9">🖥️ Leta 16:9 (YouTube)</option></select>
     <select id="exRes"><option value="720">720p (tez)</option><option value="1080">1080p (saaf, par dheere — phone garam ho sakta hai ⚠️)</option><option value="360">360p (test)</option></select></div>
+    <label><input type="checkbox" id="exHQ" checked style="width:auto"> ✨ High quality 1080p (shadow ke saath; phone atke to band karo)</label>
     <label><input type="checkbox" id="exCap" ${settings.captions ? 'checked' : ''} style="width:auto"> 💬 Neeche shabdon wala caption</label>
     <p><small id="exNote"></small></p><p class="warn">⚠️ Video bante time <b>screen on rakho</b>, tab band ya background gaya to export ruk sakta hai. Long video ho to pehle part-wise banao, poora jodna baad mein.</p><progress id="exProg" value="0" max="1" style="display:none"></progress><div id="exOut"></div>`
   const eb = el('button', 'primary big', '🎬 Video Banao'); eb.id = 'exportBtn'
   eb.onclick = async () => {
     settings.aspect = $('#exAspect').value; settings.res = $('#exRes').value; settings.captions = $('#exCap').checked; saveSettings()
     eb.disabled = true
-    try { const r = await exportVideo({}); showExportResult(r) } catch (e) { toast('⚠️ Video nahi bana: ' + e.message, 6000) }
+    try { const r = await exportVideo($('#exHQ').checked ? { hq: true, res: 1080 } : {}); showExportResult(r) } catch (e) { toast('⚠️ Video nahi bana: ' + e.message, 6000) }
     eb.disabled = false
   }
   const cancel = el('button', 'red', '✋ Roko'); cancel.onclick = () => exportCancel = true
@@ -752,13 +791,3 @@ function clipForm(type) {
     const bhaav = selectOf([['khushi', '😊 Khushi'], ['dar', '😱 Dar'], ['gussa', '😡 Gussa'], ['pyaar', '🥰 Pyaar'], ['udaasi', '😢 Udaasi'], ['normal', '😐 Normal']])
     card.append(el('label', '', '👤 Kaun bolega'), charSel, el('label', '', '💬 Kya bolega'), text, el('label', '', '😀 Chehra'), face, el('label', '', 'Bhaav (awaaz ke liye)'), bhaav)
     const b = el('button', 'green big', '✅ Bolna Jodo + Awaaz Banao 🎙️')
-    b.onclick = async () => {
-      if (!text.value.trim()) return toast('Pehle kuch likho')
-      const cl = { id: uid('cl'), type, start: +startIn.value, dur: Math.max(2, text.value.length / 9), char: charSel.value, text: text.value.trim(), face: face.value, bhaav: bhaav.value }
-      done(cl); await makeVoice(cl, b)
-    }
-    card.append(b)
-  } else if (type === 'narration') {
-    const text = el('textarea'); text.placeholder = 'Katha ki line likho… jaise: Ek tha Chotu, jo raat ko ghar laut raha tha.'; text.rows = 3
-    const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'].map(v => [v, '🎙️ ' + v]), settings.voice)
-    card.append(el('label', '', '🎙️ Katha ki line (narrator bolega, caption aayega)'), text, el('label', '', 'Narrator ki awaaz'), voice)

@@ -1,3 +1,13 @@
+    b.onclick = async () => {
+      if (!text.value.trim()) return toast('Pehle kuch likho')
+      const cl = { id: uid('cl'), type, start: +startIn.value, dur: Math.max(2, text.value.length / 9), char: charSel.value, text: text.value.trim(), face: face.value, bhaav: bhaav.value }
+      done(cl); await makeVoice(cl, b)
+    }
+    card.append(b)
+  } else if (type === 'narration') {
+    const text = el('textarea'); text.placeholder = 'Katha ki line likho… jaise: Ek tha Chotu, jo raat ko ghar laut raha tha.'; text.rows = 3
+    const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'].map(v => [v, '🎙️ ' + v]), settings.voice)
+    card.append(el('label', '', '🎙️ Katha ki line (narrator bolega, caption aayega)'), text, el('label', '', 'Narrator ki awaaz'), voice)
     const b = el('button', 'green big', '✅ Katha Jodo + Awaaz Banao 🎙️')
     b.onclick = async () => {
       if (!text.value.trim()) return toast('Pehle line likho')
@@ -30,7 +40,7 @@ function worldPanel(panel) {
   const addCard = el('div', 'card'); addCard.id = 'addCard'; addCard.append(el('h3', '', '➕ Add — kuch bhi duniya mein rakho'))
   const g = el('div', 'grid')
   const add = (label, fn) => { const b = el('button', '', label); b.onclick = fn; g.append(b) }
-  add('🏠 Ghar Jodo', () => { const t = prompt('Ghar ka type likho:\n' + Object.keys(BUILDINGS).join(', '), 'house'); if (!t || !BUILDINGS[t]) return toast('Aisa type nahi hai'); pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 55, -20 - project.houses.length * 8, 0, 3 + project.houses.length * 4); project.houses.push(h); selected = { kind: 'house', code: h.code }; changed() })
+  add('🏠 Ghar Jodo', () => { const t = prompt('Ghar ka type likho:\n' + Object.keys(BUILDINGS).join(', '), 'house'); if (!t || !BUILDINGS[t]) return toast('Aisa type nahi hai'); pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 55, -20 - project.houses.length * 8, 0, 3 + project.houses.length * 4); project.houses.push(h); selected = { kind: 'house', code: h.code }; freeSpot(h); changed() })
   add('👤 Character Jodo', () => { pushUndo(); const c = charDef(CAST[project.characters.length % CAST.length], 'Naya Dost', project.houses[0] ? project.houses[0].code + '-OUT' : 'P01'); project.characters.push(c); selected = { kind: 'char', code: c.code }; changed() })
   add('🌳 Ped', () => addObject('tree'))
   add('🛣️ Sadak', () => addObject('road'))
@@ -69,7 +79,10 @@ function worldPanel(panel) {
         ['🔄 Ghumao', () => { pushUndo(); target.turn = ((target.turn || target.yaw || 0) + 45) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }],
         ['➕ Bada', () => { pushUndo(); if (selected.kind === 'char') { target.look = target.look || {}; target.look.scale = (target.look.scale || 1) * 1.15 } else target.scale = (target.scale || 1) * 1.15; changed() }],
         ['➖ Chhota', () => { pushUndo(); if (selected.kind === 'char') { target.look = target.look || {}; target.look.scale = (target.look.scale || 1) / 1.15 } else target.scale = (target.scale || 1) / 1.15; changed() }],
-        ['📋 Copy', () => { pushUndo(); const copy = JSON.parse(JSON.stringify(target)); copy.code = nextCode(selected.kind === 'house' ? 'H' : selected.kind === 'char' ? 'C' : 'O'); if (copy.x != null) copy.x += 8; if (copy.name) copy.name += ' 2'; (selected.kind === 'house' ? project.houses : selected.kind === 'char' ? project.characters : project.objects).push(copy); selected = { kind: selected.kind, code: copy.code }; changed(); toast('📋 Naya code: ' + copy.code) }],
+        ['↺ Thoda ghumao', () => { pushUndo(); target.turn = ((target.turn || 0) + 345) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }],
+        [moveMode ? '✅ Khiskana band' : '✋ Ungli se khiskao', () => { moveMode = !moveMode; renderPanel(); toast(moveMode ? 'Ab chuni cheez ko ungli se kheencho' : 'Camera wapas ungli se') }],
+        ['🗺️ Upar se dekho', () => { camOrbit.pitch = 1.35; camOrbit.dist = 160; camOrbit.target.set(0, 0, 0); seek(playT) }],
+        ['📋 Copy', () => { pushUndo(); const copy = JSON.parse(JSON.stringify(target)); copy.code = nextCode(selected.kind === 'house' ? 'H' : selected.kind === 'char' ? 'C' : 'O'); if (copy.x != null) copy.x += 8; if (copy.name) copy.name += ' 2'; (selected.kind === 'house' ? project.houses : selected.kind === 'char' ? project.characters : project.objects).push(copy); selected = { kind: selected.kind, code: copy.code }; if (selected.kind === 'house') freeSpot(copy); changed(); toast('📋 Naya code: ' + copy.code) }],
         ['🗑️ Hatao', () => { pushUndo(); if (selected.kind === 'house') project.houses = project.houses.filter(h => h !== target); else if (selected.kind === 'char') project.characters = project.characters.filter(x => x !== target); else project.objects = project.objects.filter(o => o !== target); selected = null; changed() }]]) {
         const b = el('button', '', label); b.onclick = fn; grid.append(b)
       }
@@ -84,7 +97,9 @@ function worldPanel(panel) {
   const aiBtn = el('button', 'primary big', '✨ AI Madad — Kahani AI kholo')
   aiBtn.onclick = () => show('story')
   amb.append(el('label', '', 'Chalein? '), ambOn, el('label', '', 'Kitne?'), ambN, ambBtn)
-  panel.append(amb, aiBtn)
+  const sep = el('button', 'big', '🧹 Chadhe hue ghar alag karo')
+  sep.onclick = () => { pushUndo(); let n = 0; for (const h of project.houses.slice(1)) if (freeSpot(h)) n++; changed(); toast(n ? n + ' ghar alag kiye' : 'Koi ghar chadha hua nahi') }
+  panel.append(amb, sep, aiBtn)
   const save = el('button', 'green big', '💾 Duniya Save Karo'); save.onclick = async () => { await idb.put('projects', project.id, stripRuntime(project)); toast('✅ Save ho gaya') }
   panel.append(save)
   seek(playT)
@@ -187,7 +202,7 @@ function libraryScreen(app) {
   const render = () => {
     body.innerHTML = ''
     section('👤 Ready-made Character', CAST.map(name => ['👤<br>' + esc(name), () => { ensureProject(); pushUndo(); const c = charDef(name, name, project.houses[0].code + '-OUT'); project.characters.push(c); changed(false); mode = 'world'; show('editor'); toast('✅ ' + c.code + ' jud gaya') }]))
-    section('🏠 Ghar / Jagah', Object.keys(BUILDINGS).map(t => ['🏠<br>' + esc(t), () => { pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 60, -30, 0, 4 + project.houses.length * 3); project.houses.push(h); changed(false); mode = 'world'; show('editor') }]))
+    section('🏠 Ghar / Jagah', Object.keys(BUILDINGS).map(t => ['🏠<br>' + esc(t), () => { pushUndo(); const h = houseDef(t, (project.houses.length % 3 - 1) * 60, -30, 0, 4 + project.houses.length * 3); project.houses.push(h); pendingPlace.add(h.code); changed(false); mode = 'world'; show('editor') }]))
     section('🛋️ Kamre (Room)', roomKinds().map(k => ['🛋️<br>' + esc(k), () => { ensureProject(); pushUndo(); project.objects.push(objDef('room', 0, 26, { room: k, name: k })); changed(false); mode = 'world'; show('editor') }]))
     section('🎁 Saman / Props (haath mein)', PROP_NAMES.map(n => ['🎁<br>' + esc(n), () => { ensureProject(); pushUndo(); project.clips.push({ id: uid('cl'), type: 'prop', start: +playT.toFixed(1), dur: 5, char: project.characters[0]?.code, prop: n }); changed(false); mode = 'scene'; show('editor'); toast('🎁 ' + n + ' jud gaya') }]))
     section('🎭 Actions / Emotes', Object.entries(ACTIONS).map(([k, label]) => [label, () => { ensureProject(); pushUndo(); project.clips.push({ id: uid('cl'), type: 'action', start: +playT.toFixed(1), dur: 3, char: project.characters[0]?.code, action: k }); changed(false); mode = 'scene'; show('editor') }]))
@@ -575,11 +590,20 @@ async function mixAudio(dur) {
   }
   return { buffer: await ctx.startRendering(), any }
 }
+function setHQ(on) {
+  const high = on || settings.quality === 'high'
+  renderer.setPixelRatio(on ? 1.5 : Math.min(devicePixelRatio || 1, high ? 2 : 1.5))
+  renderer.shadowMap.enabled = high; sun.castShadow = high
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, far: 400 }); sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -0.0005
+  worldGroup.traverse(m => { if (m.isMesh) { m.castShadow = high; m.receiveShadow = high || m.receiveShadow; [].concat(m.material).forEach(x => x.needsUpdate = true) } })
+  const st = $('#stage'); if (!on && st) resizeRenderer(st)
+}
 async function exportVideo(opts = {}) {
   exportCancel = false
   let wakeLock = null
   try { wakeLock = await navigator.wakeLock?.request('screen') } catch {}
-  try { return await exportVideoInner(opts) } finally { try { await wakeLock?.release() } catch {} }
+  if (opts.hq) setHQ(true)
+  try { return await exportVideoInner(opts) } finally { if (opts.hq) setHQ(false); try { await wakeLock?.release() } catch {} }
 }
 async function exportVideoInner(opts = {}) {
   const aspect = opts.aspect || settings.aspect, res = +(opts.res || settings.res)
@@ -718,7 +742,7 @@ window.BlockyStory = {
   loadTemplate: k => openProject(templateProject(k), { noFullscreen: true })
 }
 // ---------- Boot + test hooks ----------
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {})
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !navigator.serviceWorker.controller) navigator.serviceWorker.register('sw.js').catch(() => {})
 window.__BVS = { capability: () => capability, checkCapability,
   seek, exportVideo, makeBackupZip, getProject: () => stripRuntime(project), places: () => [...built.places.keys()],
   loadDemo: () => openProject(demoProject()), totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '' }),
