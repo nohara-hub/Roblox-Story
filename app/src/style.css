@@ -48,3 +48,5 @@ a.dl{display:block;background:#1faa59;color:#fff;text-align:center;padding:16px;
 .sideBtns{flex-direction:row;gap:5px}
 .sideBtns button{min-height:40px;padding:6px 9px;font-size:13px}
 }
+
+body.photo header,body.photo .toolbar,body.photo .sideBtns,body.photo .panel,body.photo .rotateHint{display:none!important}body.photo #app{display:block!important}body.photo #app:has(#stageWrap){grid-template-columns:1fr!important;grid-template-rows:1fr!important}body.photo #stageWrap{grid-area:1/1!important}body.photo #stageWrap{height:100vh!important}body.photo #stage{height:100vh!important}

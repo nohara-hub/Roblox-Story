@@ -1,3 +1,77 @@
+  addBtn('🎥 Camera Fix 📌', () => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: +playT.toFixed(1), dur: 5, mode: 'fix', pos: camera.position.toArray().map(v => +v.toFixed(1)), look: (camera.userData.look || new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) }); changed(); toast('📌 Camera Fix ho gaya — video mein yahin se dikhega') })
+  addBtn('🎥 Camera Style', () => clipForm('camera'))
+  addBtn('🌙 Din/Raat/Baarish', () => clipForm('env'))
+  addBtn('🎁 Saman Haath Mein (Prop)', () => clipForm('prop'))
+  addBtn('📐 Angle Check Karo', () => {
+    const res = framingCheck(playT)
+    const bad = res.filter(x => !x.inFrame || x.blocked)
+    if (!bad.length) return toast('✅ Angle sahi hai — sab frame mein hain, chehra dikh raha hai', 5000)
+    const sug = suggestCamera(playT)
+    toast('⚠️ Angle kharab: ' + bad.map(x => x.name + (!x.inFrame ? ' frame se bahar' : ' deewar ke peeche')).join(', ') + ' — sahi camera laga diya', 6000)
+    if (sug) { pushUndo(); project.clips.push(sug); changed() }
+  })
+  panel.append(g)
+  const form = el('div'); form.id = 'clipForm'; panel.append(form)
+  panel.append(el('h3', '', '🎞️ Timeline (samay ke hisaab se)'))
+  for (const cl of [...project.clips].sort((a, b) => a.start - b.start)) {
+    const r = el('div', 'clip', `<b>${cl.start.toFixed(1)}s · ${esc(clipLabel(cl))}</b>`)
+    const go = el('button', '', '▶️'); go.onclick = () => seek(cl.start + 0.01)
+    const del = el('button', 'red', '🗑️'); del.onclick = () => { pushUndo(); project.clips = project.clips.filter(x => x !== cl); changed() }
+    r.append(go, del); panel.append(r)
+  }
+  // export
+  const ex = el('div', 'card')
+  ex.innerHTML = `<h3>📤 Video Banao (Download)</h3><p><small>Ek hi kahani se Short (9:16) aur Long (16:9) dono ban sakte hain — upar size chuno. Long video phone par bhaari pade to part-wise banao (Kahani AI screen mein parts hain).</small></p>
+    <div class="row"><select id="exAspect"><option value="9:16">📱 Khada 9:16 (Shorts/Reels)</option><option value="16:9">🖥️ Leta 16:9 (YouTube)</option></select>
+    <select id="exRes"><option value="720">720p (tez)</option><option value="1080">1080p (saaf, par dheere — phone garam ho sakta hai ⚠️)</option><option value="360">360p (test)</option></select></div>
+    <label><input type="checkbox" id="exHQ" checked style="width:auto"> ✨ High quality 1080p (shadow ke saath; phone atke to band karo)</label>
+    <label><input type="checkbox" id="exCap" ${settings.captions ? 'checked' : ''} style="width:auto"> 💬 Neeche shabdon wala caption</label>
+    <p><small id="exNote"></small></p><p class="warn">⚠️ Video bante time <b>screen on rakho</b>, tab band ya background gaya to export ruk sakta hai. Long video ho to pehle part-wise banao, poora jodna baad mein.</p><progress id="exProg" value="0" max="1" style="display:none"></progress><div id="exOut"></div>`
+  const eb = el('button', 'primary big', '🎬 Video Banao'); eb.id = 'exportBtn'
+  eb.onclick = async () => {
+    settings.aspect = $('#exAspect').value; settings.res = $('#exRes').value; settings.captions = $('#exCap').checked; saveSettings()
+    eb.disabled = true
+    try { const r = await exportVideo($('#exHQ').checked ? { hq: true, res: 1080 } : {}); showExportResult(r) } catch (e) { toast('⚠️ Video nahi bana: ' + e.message, 6000) }
+    eb.disabled = false
+  }
+  const cancel = el('button', 'red', '✋ Roko'); cancel.onclick = () => exportCancel = true
+  ex.append(eb, cancel); panel.append(ex)
+  $('#exAspect').value = project.format === 'long' ? '16:9' : settings.aspect; $('#exRes').value = settings.res
+  $('#exNote').textContent = exportSupportNote()
+  const bk = el('div', 'card'); bk.id = 'soundCard'; bk.append(el('h3', '', '🔊 Sound — Music / Backup'))
+  const zip = el('button', '', '📦 Backup ZIP'); zip.onclick = downloadBackup
+  const mus = el('button', '', '🎵 Apni Music Daalo'); mus.onclick = () => pickFile('audio/*', async f => { project.music = { name: f.name, data: await fileToDataUrl(f) }; changed(false); toast('🎵 Music lag gayi: ' + f.name) })
+  bk.append(zip, mus); panel.append(bk)
+  seek(playT)
+}
+function showExportResult(r) {
+  const out = $('#exOut'); if (!out) return
+  out.innerHTML = ''
+  const a = el('a', 'dl', `⬇️ Video Download Karo (${r.kind}, ${(r.blob.size / 1048576).toFixed(1)} MB)`)
+  a.href = URL.createObjectURL(r.blob); a.download = (project.name || 'kahani').replace(/[^\w\- ]/g, '') + '.' + r.ext
+  out.append(a); if (r.note) out.append(el('p', 'warn', r.note))
+  toast('✅ Video taiyaar hai!')
+}
+function selectOf(options, value) { const s = el('select'); for (const [v, l] of options) { const o = el('option', '', esc(l)); o.value = v; s.append(o) } if (value) s.value = value; return s }
+function clipForm(type) {
+  const f = $('#clipForm'); f.innerHTML = ''
+  const card = el('div', 'card'); f.append(card)
+  const charSel = selectOf(project.characters.map(c => [c.code, `${c.code} ${c.name}`]))
+  const placeOpts = [...built.places.values()].map(p => [p.code, `${p.code} — ${p.label}`])
+  const startIn = el('input'); startIn.type = 'number'; startIn.step = 0.5; startIn.value = playT.toFixed(1)
+  card.append(el('label', '', '⏱️ Kab shuru ho (second)'), startIn)
+  const done = cl => { pushUndo(); project.clips.push(cl); changed(); toast('✅ Jud gaya') }
+  if (type === 'move') {
+    const from = selectOf(placeOpts), to = selectOf(placeOpts, placeOpts[1]?.[0])
+    const speed = selectOf([['4', '🐢 Dheere'], ['6', '🚶 Normal'], ['10', '🏃 Bhaag kar']], '6')
+    card.append(el('label', '', '👤 Kaun chalega'), charSel, el('label', '', '📍 Kahan se'), from, el('label', '', '🏁 Kahan tak'), to, el('label', '', 'Speed'), speed)
+    const b = el('button', 'green big', '✅ Chalna Jodo'); b.onclick = () => done({ id: uid('cl'), type, start: +startIn.value, dur: 5, char: charSel.value, from: from.value, to: to.value, speed: +speed.value }); card.append(b)
+  } else if (type === 'dialogue') {
+    const text = el('textarea'); text.placeholder = 'Yahan bolo kya kehna hai…'; text.rows = 2
+    const face = selectOf(CLASSIC_FACES.map(x => [x, x]), 'smile')
+    const bhaav = selectOf([['khushi', '😊 Khushi'], ['dar', '😱 Dar'], ['gussa', '😡 Gussa'], ['pyaar', '🥰 Pyaar'], ['udaasi', '😢 Udaasi'], ['normal', '😐 Normal']])
+    card.append(el('label', '', '👤 Kaun bolega'), charSel, el('label', '', '💬 Kya bolega'), text, el('label', '', '😀 Chehra'), face, el('label', '', 'Bhaav (awaaz ke liye)'), bhaav)
+    const b = el('button', 'green big', '✅ Bolna Jodo + Awaaz Banao 🎙️')
     b.onclick = async () => {
       if (!text.value.trim()) return toast('Pehle kuch likho')
       const cl = { id: uid('cl'), type, start: +startIn.value, dur: Math.max(2, text.value.length / 9), char: charSel.value, text: text.value.trim(), face: face.value, bhaav: bhaav.value }
@@ -324,14 +398,14 @@ function lastPositions() {
   return pos
 }
 function memoryForGemini() {
-  return { pichliKahaniSummary: project.summary || autoSummary(), aakhriPositions: lastPositions(), parts: (project.parts || []).map(p => ({ title: p.title, state: p.state })) }
+  return { pichliKahaniSummary: project.summary || autoSummary(), aakhriPositions: lastPositions(), continuity: project.continuity || null, parts: (project.parts || []).map(p => ({ title: p.title, state: p.state })) }
 }
 function worldJSON() {
   return {
-    houses: project.houses.map(h => ({ code: h.code, type: h.type, x: h.x, z: h.z, rooms: [...built.places.values()].filter(p => p.house === h.code).map(p => ({ code: p.code, name: p.label })) })),
+    houses: project.houses.map(h => ({ code: h.code, naam: h.label || h.type, type: h.type, x: h.x, z: h.z, rooms: [...built.places.values()].filter(p => p.house === h.code).map(p => ({ code: p.code, name: p.label })) })),
     characters: project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, swabhav: c.swabhav, place: c.place, voice: c.voice })),
     objects: project.objects.map(o => ({ code: o.code, kind: o.kind, x: o.x, z: o.z })),
-    places: [...built.places.keys()], yaad: memoryForGemini(), format: project.format || 'short',
+    places: [...built.places.keys()], jagahRegistry: placeRegistry(), mapSize: project.mapSize || 'custom', finalTown: !!project.finalTown, yaad: memoryForGemini(), format: project.format || 'short',
     catalog: { presets: CAST, faces: CLASSIC_FACES, hairStyles: HAIR_STYLES, wearablesByCategory: WEAR, bodies: Object.keys(BODIES), bodyShapes: BODY_SHAPES, topKinds: TOP_KINDS, pantsKinds: PANTS_KINDS, houseTypes: Object.keys(BUILDINGS), roomKinds: roomKinds(), props: PROP_NAMES, emotes: EMOTE_NAMES, actions: Object.keys(ACTIONS), gestures: GESTURE_NAMES, loops: LOOP_NAMES, kitModels: Object.entries(KIT_INDEX).map(([id, m]) => ({ id, title: m.title, file: m.file.replace('/kits/', '') })) }
   }
 }
@@ -350,6 +424,7 @@ function validatePlan(clips) {
     if (cl.char && !chars.has(cl.char)) errs.push('Galat character code: ' + cl.char)
     if (cl.from && !places.has(cl.from)) errs.push('Galat jagah: ' + cl.from)
     if (cl.to && !places.has(cl.to)) errs.push('Galat jagah: ' + cl.to)
+    if (cl.place && !places.has(cl.place)) errs.push('Galat jagah: ' + cl.place)
     if (!['move', 'dialogue', 'action', 'camera', 'env', 'prop', 'narration'].includes(cl.type)) errs.push('Galat type: ' + cl.type)
     if (cl.type === 'prop' && !PROP_NAMES.includes(cl.prop)) errs.push('Galat prop: ' + cl.prop)
     if (cl.type === 'action' && cl.action !== 'custom' && !ACTIONS[cl.action]) errs.push('Galat action: ' + cl.action)
@@ -366,17 +441,129 @@ function fixOverlap(houses) {
   }
   return houses
 }
+// ---------- Jagah Registry: har jagah ka naam + code + istemal (AI ko sab pata ho) ----------
+const normName = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').replace(/\s+/g, ' ').trim()
+function placeRegistry() {
+  const out = []
+  for (const h of project.houses) out.push({ code: h.code, naam: h.label || h.type, type: h.type, istemal: h.use || '', doosreNaam: h.aliases || [], bahar: h.code + '-OUT', kamre: [...built.places.values()].filter(x => x.house === h.code && x.room !== 'outside').map(x => ({ code: x.code, naam: x.label })) })
+  for (const x of project.places || []) out.push({ code: x.code, naam: x.label, type: 'khade-hone-ki-jagah', istemal: x.use || '', doosreNaam: x.aliases || [] })
+  return out
+}
+function resolvePlace(ref) {
+  if (!ref) return null
+  const raw = String(ref).trim()
+  if (built.places.has(raw)) return raw
+  if (built.places.has(raw.toUpperCase())) return raw.toUpperCase()
+  const n = normName(raw); if (!n) return null
+  // ghar ka code/naam aaya to uske bahar wali jagah
+  for (const h of project.houses) if (normName(h.code) === n || normName(h.label) === n || (h.aliases || []).some(a => normName(a) === n)) return h.code + '-OUT'
+  let best = null, bestScore = 0
+  for (const x of built.places.values()) {
+    const names = [x.label, x.houseLabel, x.room, ...(x.aliases || [])].filter(Boolean).map(normName)
+    for (const name of names) {
+      let score = 0
+      if (name === n) score = 100
+      else if (name.includes(n) || n.includes(name)) score = 70
+      else { const common = n.split(' ').filter(w => w.length > 2 && name.split(' ').includes(w)).length; score = common * 25 }
+      if (score > bestScore) { bestScore = score; best = x.code }
+    }
+  }
+  return bestScore >= 50 ? best : null
+}
+function resolveChar(ref) {
+  if (!ref) return null
+  const n = normName(ref)
+  const c = project.characters.find(x => x.code === ref || normName(x.code) === n || normName(x.name) === n || normName(x.preset) === n)
+  return c?.code || null
+}
+const PLACE_KEYWORDS = [['hospital', 'bada'], ['aspataal', 'bada'], ['अस्पताल', 'bada'], ['thana', 'bada'], ['police', 'bada'], ['थाना', 'bada'], ['library', 'bada'], ['pustakalaya', 'bada'], ['cafe', 'bada'], ['chai ki dukaan', 'bada'], ['cinema', 'bada'], ['film hall', 'bada'], ['daadi ka ghar', 'bada'], ['school', 'medium'], ['vidyalaya', 'medium'], ['स्कूल', 'medium'], ['bhaiya ka ghar', 'medium'], ['padosi', 'medium'], ['park', 'medium'], ['dukaan', 'chhota'], ['दुकान', 'chhota'], ['ghar', 'chhota'], ['घर', 'chhota']]
+function chooseMapSize(script = '', prompt = '') {
+  const text = (script + ' ' + prompt).toLowerCase()
+  let size = 'chhota'
+  for (const [kw, need] of PLACE_KEYWORDS) if (text.includes(kw)) { if (need === 'bada') size = 'bada'; else if (need === 'medium' && size === 'chhota') size = 'medium' }
+  const words = text.split(/\s+/).filter(Boolean).length
+  if (words > 220 || /lambi kahani|long|part 2|chapter|shehar|शहर/.test(text)) size = 'bada'
+  else if (words > 90 && size === 'chhota') size = 'medium'
+  return size
+}
+function mentionedPlaces(script = '', prompt = '') {
+  const text = normName(script + ' ' + prompt), hits = []
+  for (const r of placeRegistry()) for (const name of [r.naam, ...(r.doosreNaam || [])]) if (name && text.includes(normName(name)) && !hits.includes(r.code + ' ' + r.naam)) hits.push(r.code + ' ' + r.naam)
+  return hits
+}
+// ---------- Continuity check/repair: line-by-line kahani matching ----------
+function repairPlan(rawClips) {
+  const notes = [], errors = []
+  let clips = (rawClips || []).map(c => ({ ...c })).filter(c => c && c.type)
+  for (const cl of clips) {
+    cl.start = Math.max(0, +cl.start || 0); cl.dur = Math.max(0.8, +cl.dur || 3)
+    if (cl.char) { const code = resolveChar(cl.char); if (code) { if (code !== cl.char) notes.push('Character naam "' + cl.char + '" ko code ' + code + ' se joda'); cl.char = code } else errors.push('Anjaan character: ' + cl.char) }
+    for (const k of ['from', 'to', 'place']) if (cl[k]) { const code = resolvePlace(cl[k]); if (code) { if (code !== cl[k]) notes.push('Jagah "' + cl[k] + '" ko ' + code + ' (' + (built.places.get(code)?.label || code) + ') se joda'); cl[k] = code } else errors.push('Anjaan jagah: ' + cl[k] + ' — registry mein ye naam nahi hai') }
+    if (Array.isArray(cl.cast)) cl.cast = cl.cast.map(x => resolveChar(x) || x)
+    if (cl.stand && typeof cl.stand === 'object') for (const k of Object.keys(cl.stand)) { const ck = resolveChar(k) || k, pv = resolvePlace(cl.stand[k]); if (pv) cl.stand[ck] = pv; if (ck !== k) delete cl.stand[k] }
+  }
+  clips.sort((a, b) => a.start - b.start)
+  const state = {}
+  for (const c of project.characters) state[c.code] = { place: c.place, held: null, injury: '', day: 1, counters: {} }
+  const out = []
+  const insertMove = (char, to, atTime, why) => {
+    const from = state[char].place; if (!from || from === to) return
+    const dur = 3
+    out.push({ type: 'move', start: Math.max(0, atTime - dur), dur, char, from, to, speed: 16, _repair: why })
+    notes.push((charByCode(char)?.name || char) + ' ko ' + from + ' se ' + to + ' chalakar bheja (' + why + ', teleport roka)')
+    state[char].place = to
+  }
+  for (const cl of clips) {
+    const st = cl.state || {}
+    if (st.day != null && cl.char && state[cl.char] && +st.day !== state[cl.char].day) { state[cl.char].day = +st.day; state[cl.char].counters = {}; notes.push('Din badla: ' + state[cl.char].day + ' — roz wale counters phir se shuru') }
+    if (cl.type === 'move' && cl.char && state[cl.char]) {
+      if (cl.from && cl.from !== state[cl.char].place) { notes.push('Move ki shuruaat theek ki: ' + cl.char + ' asal mein ' + state[cl.char].place + ' par tha, ' + cl.from + ' nahi'); cl.from = state[cl.char].place }
+      if (!cl.from) cl.from = state[cl.char].place
+      if (cl.to) state[cl.char].place = cl.to
+    }
+    // scene mein kaun-kaun, kahan khada: cast/stand/place se jagah pakki karo
+    const wanted = {}
+    if (cl.char && cl.place) wanted[cl.char] = cl.place
+    if (cl.stand) Object.assign(wanted, cl.stand)
+    if (Array.isArray(cl.cast)) for (const code of cl.cast) if (state[code] && cl.place && !wanted[code]) wanted[code] = cl.place
+    for (const [code, place] of Object.entries(wanted)) if (state[code] && place && state[code].place !== place) insertMove(code, place, cl.start, 'scene ki jagah')
+    if (cl.char && state[cl.char]) {
+      const s2 = state[cl.char]
+      if (st.held !== undefined && st.held !== s2.held) { if (st.held && PROP_NAMES.includes(st.held)) { out.push({ type: 'prop', start: cl.start, dur: Math.max(2, cl.dur), char: cl.char, prop: st.held, _repair: 'haath mein saman' }); notes.push(cl.char + ' ke haath mein ' + st.held + ' diya (continuity)') } s2.held = st.held || null }
+      if (cl.type === 'prop' && cl.prop) s2.held = cl.prop
+      if (st.injury !== undefined) s2.injury = st.injury || ''
+      if (s2.injury && cl.type === 'action' && ['run', 'jump', 'dance'].includes(cl.action)) { notes.push(cl.char + ' ko chot hai (' + s2.injury + ') — ' + cl.action + ' ki jagah dheere wala action rakha'); cl.action = 'think' }
+      const ctr = cl.counter || st.counter
+      if (ctr?.name) {
+        const key = ctr.name, limit = +ctr.limit || 0
+        s2.counters[key] = (s2.counters[key] || 0) + (+ctr.delta || 1)
+        if (limit && s2.counters[key] > limit) { notes.push('Rule toota: ek din mein ' + key + ' sirf ' + limit + ' baar — ' + s2.counters[key] + 'vi baar roki, reaction rakha'); if (cl.type === 'action') cl.action = 'scared'; s2.counters[key] = limit }
+      }
+    }
+    out.push(cl)
+  }
+  out.sort((a, b) => a.start - b.start)
+  // ek hi jagah par khade characters ko alag slot (chadhna nahi)
+  const slots = {}
+  for (const cl of out) if (cl.char && ['dialogue', 'action'].includes(cl.type)) { const key = Math.round(cl.start) + ':' + (state[cl.char]?.place || ''); slots[key] = (slots[key] || 0) + 1; cl.standSlot = slots[key] - 1 }
+  return { clips: out, notes, errors, finalState: state }
+}
+
 function storyScreen(app) {
   app.append(header(true))
   const s = el('div', 'screen'); app.append(s)
   s.append(el('h2', '', '✨ Kahani AI (Gemini) — Script + Prompt'))
   if (!settings.apiKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
-  const script = el('textarea'); script.rows = 6; script.placeholder = '📜 SCRIPT — kahani ke shabd yahan likho (Gemini inhe badlega nahi). Jaise:\nEk tha Chotu. Raat ko wo ghar aaya. Andar se awaaz aayi. Mummy boli, khana taiyaar hai.'
-  const promptBox = el('textarea'); promptBox.rows = 3; promptBox.placeholder = '🎬 PROMPT — kaise dikhana hai (chaaho to khaali chhodo). Jaise: darawni raat, camera paas se, aakhir mein hasi.'
+  const script = el('textarea'); script.rows = 6; script.value = pendingScript; script.placeholder = '📜 SCRIPT / KAHANI — kahani yahan dalo (Gemini shabd badlega nahi). Jagah ka naam likhoge to AI wahi jagah samjhega. Jaise:\nChotu ghar se dukaan gaya. Dukandaar Aunty boli, doodh khatm ho gaya. Phir wo school ki taraf bhaaga.'
+  const promptBox = el('textarea'); promptBox.rows = 4; promptBox.value = pendingPrompt; promptBox.placeholder = '🎬 PROMPT — kis type se chalna-bolna hai, character kis jagah kab khada hoga, kis time kitne character honge. Jaise: Chotu ghar se dukaan paidal jaye, dukaan ke saamne ruke, Aunty andar khadi bole, camera paas se. Ek din mein sirf do thappad wala rule rakho.'
   const out = el('div')
-  let planClips = null
+  const mapCard = el('div', 'card')
+  const mapSel = selectOf([['auto', '🤖 Auto — kahani se AI/app khud tay kare'], ['chhota', '🏠 Chhota map (short, 1-2 jagah)'], ['medium', '🏘️ Medium map (mohalla)'], ['bada', '🏙️ Bada map (poora shehar)']], 'auto')
+  const regList = placeRegistry().map(r => r.code + ' ' + r.naam).join(' · ')
+  mapCard.append(el('h3', '', '🗺️ Map ka size — ' + (project.mapSize || 'custom')), el('p', '', '<small>Jagah registry (AI ko ye sab naam+code pata hain): ' + esc(regList) + '</small>'), mapSel)
+  let planClips = null, planNotes = [], planState = null
   const renderPlan = () => {
-    out.innerHTML = '<h3>📋 Plan — pehle dekho, badlo, phir lagao</h3>'
+    out.innerHTML = '<h3>📋 Plan — pehle dekho, badlo, phir lagao</h3>' + (planNotes.length ? '<p class="warn">🧭 Kahani matching mein app ne theek kiya:<br>' + planNotes.map(esc).join('<br>') + '</p>' : '')
     planClips.forEach((c, i) => {
       const r = el('div', 'clip')
       const label = el('b', '', `${c.start}s · ${clipLabel(c)}`)
@@ -387,7 +574,7 @@ function storyScreen(app) {
         redo.disabled = true
         try {
           const txt = await geminiText(`DUNIYA: ${JSON.stringify(worldJSON())}\nSCRIPT: ${script.value}\nPROMPT: ${promptBox.value}\nSirf ye ek clip dobara behtar banao, baaki plan waisa hi hai. Purana clip: ${JSON.stringify(c)}\nSirf JSON do: {"clip":{...}} — sirf maujood codes, script ke shabd mat badlo.`)
-          const nc = JSON.parse(txt.replace(/^```json?|```$/gm, '')).clip
+          const nc = repairPlan([JSON.parse(txt.replace(/^```json?|```$/gm, '')).clip]).clips[0]
           const errs = validatePlan([nc]); if (errs.length) throw new Error(errs.join(', '))
           planClips[i] = { ...nc, id: c.id }; renderPlan(); toast('🔁 Sirf ye scene dobara bana')
         } catch (e) { toast('⚠️ ' + e.message, 6000) }
@@ -398,9 +585,9 @@ function storyScreen(app) {
       r.append(label, editT, redo, del); out.append(r)
     })
     const apply = el('button', 'green big', '✅ Ye Scene Lagao (purane hatenge)')
-    apply.onclick = async () => { pushUndo(); project.clips = planClips.map(c => ({ id: uid('cl'), dur: 4, ...c })); if (project.parts?.[0]) project.parts[0].state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Scene lag gaye aur save ho gaye — ▶️ Chalao') }
+    apply.onclick = async () => { pushUndo(); project.clips = planClips.map(c => ({ id: uid('cl'), dur: 4, ...c })); if (planState) project.continuity = planState; if (project.parts?.[0]) project.parts[0].state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Scene lag gaye aur save ho gaye — ▶️ Chalao') }
     const append = el('button', '', '➕ Aakhir mein jodo (agla part)')
-    append.onclick = async () => { pushUndo(); const off = totalDur(); project.clips.push(...planClips.map(c => ({ id: uid('cl'), dur: 4, ...c, start: c.start + off }))); const pend = (project.parts || []).find(x => x.state === 'pending'); if (pend) pend.state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Agla part jud gaya aur save ho gaya') }
+    append.onclick = async () => { pushUndo(); const off = totalDur(); project.clips.push(...planClips.map(c => ({ id: uid('cl'), dur: 4, ...c, start: c.start + off }))); if (planState) project.continuity = planState; const pend = (project.parts || []).find(x => x.state === 'pending'); if (pend) pend.state = 'bana'; project.summary = autoSummary(); changed(false); await idb.put('projects', project.id, stripRuntime(project)).catch(() => {}); mode = 'scene'; show('editor'); toast('✅ Agla part jud gaya aur save ho gaya') }
     const voices = el('button', 'primary big', '🎙️ Saari Awaazein Banao (narrator + dialogue)')
     voices.onclick = async () => {
       voices.disabled = true; let ok = 0, fail = 0
@@ -414,21 +601,30 @@ function storyScreen(app) {
     if (!script.value.trim() && !promptBox.value.trim()) return toast('Script ya Prompt, kuch to likho')
     btn.disabled = true; out.innerHTML = '<p>⏳ Gemini soch raha hai…</p>'
     try {
-      let prompt = `Tum ek 3D kahani video ke director ho. Neeche duniya ka JSON hai — SIRF inhi codes ka use karo, naya code mat banao.
+      pendingScript = script.value; pendingPrompt = promptBox.value
+      if (project.finalTown) {
+        const want = mapSel.value === 'auto' ? chooseMapSize(script.value, promptBox.value) : mapSel.value
+        const order = { chhota: 1, medium: 2, bada: 3 }
+        if (order[want] !== order[project.mapSize]) { const keepName = project.name; openProject(finalTownProject(want), { story: true, noFullscreen: true }); toast('🗺️ Kahani ke hisaab se ' + want + ' map khola — phir se Scene Banao dabao', 7000); return }
+      }
+      let prompt = `Tum ek 3D kahani video ke director ho. Jagah pehle se bani hui hai — tumhe sirf kahani ko usi jagah par baithana hai. Neeche duniya ka JSON hai, usme jagahRegistry hai: har jagah ka naam, code, istemal aur doosre naam. SIRF inhi naam/code ka use karo, naya code ya nayi jagah mat banao. Kahani ya prompt mein jis jagah ka naam aaye (ghar, dukaan, school, hospital, thana, park...), registry se wahi jagah chuno aur plan mein usi ka code likho. Kahani mein aayi jagahen: ${mentionedPlaces(script.value, promptBox.value).join(", ") || '(naam se koi jagah nahi mili — prompt ke hisaab se chuno)'}.
+Har scene mein ye tay karke do: jagah (place code), kitne character hain (cast list), kaun kahan khada hoga (stand: character code -> jagah code), kab chalega (move), kab bolega (dialogue), kab action karega, jagah kab badlegi aur character chal kar kaise pahunchega (move clip, teleport bilkul nahi). Ek hi jagah par do character ek dusre par na chadhein — alag stand jagah do (jaise ek H03-OUT, doosra dukaan ke saamne wali P jagah).
+Continuity (line-by-line matching): har character ki haalat yaad rakho — kahan hai, haath mein kya hai (state.held), chot hai ya nahi (state.injury), din kaun sa hai (state.day), aur rule counters (counter: {name, delta, limit} — jaise ek din mein sirf do thappad: name "thappad", limit 2). Din badle to counter phir se shuru. Chot wala character bhaage/koode nahi. Jo character scene mein nahi hai wo gayab na ho — wo apni aakhri jagah par hi rahega.
 DUNIYA: ${JSON.stringify(worldJSON())}
 SCRIPT (kahani ke shabd — inhe BILKUL mat badlo, har line ko narration ya dialogue clip mein waisa ka waisa rakho): ${script.value || '(script nahi hai, prompt se kahani banao)'}
 PROMPT (kaise dikhana hai): ${promptBox.value || '(koi khaas hidayat nahi)'}
 Kaam: script ko 1-2 second ke chhote hisson mein baanto. Har hisse mein character ko sahi jagah par khada/bithao (move clip se wahan bhejo, phir dialogue/action), sahi jagah, action aur camera jodo. Camera aisa rakho ki bolne wale ka chehra frame mein saaf dikhe, deewar beech mein na aaye. Katha wali line = "narration" clip, character ki boli = "dialogue" clip.
-Sirf JSON do: {"clips":[{"type":"env|move|dialogue|narration|action|camera|prop","start":0,"dur":4,"char":"C01","from":"H01-OUT","to":"H01-R1","text":"script ki line waisi ki waisi","face":"happy","bhaav":"khushi","action":"wave","mode":"follow","env":"day","prop":"crown"}]}
+Sirf JSON do: {"clips":[{"type":"env|move|dialogue|narration|action|camera|prop","start":0,"dur":4,"char":"C01","place":"H03-OUT","cast":["C01","C06"],"stand":{"C01":"H03-OUT","C06":"H03-R1"},"from":"H01-OUT","to":"H03-OUT","text":"script ki line waisi ki waisi","face":"happy","bhaav":"khushi","action":"wave","mode":"follow","env":"day","prop":"crown","state":{"day":1,"held":null,"injury":""},"counter":{"name":"thappad","delta":1,"limit":2}}]}
 Samay (start) badhte kram mein, clips ek ke baad ek bina khaali gap ke. Har scene par camera clip do.`
       let clips = null
       for (let attempt = 0; attempt < 3; attempt++) {
         const txt = await geminiText(prompt)
-        clips = (JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || [])
-        const errs = validatePlan(clips)
+        const repaired = repairPlan(JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || [])
+        clips = repaired.clips; planNotes = repaired.notes; planState = repaired.finalState
+        const errs = [...repaired.errors, ...validatePlan(clips)]
         if (!errs.length) break
         if (attempt === 2) throw new Error('Gemini ne galat code diye: ' + errs.join(', '))
-        prompt += `\nGALTIYAN theek karo: ${errs.join('; ')}. Sirf sahi JSON do.`
+        prompt += `\nGALTIYAN theek karo: ${errs.join('; ')}. Sirf sahi JSON do, jagah registry ke naam/code hi use karo.`
       }
       planClips = clips; renderPlan()
     } catch (e) { out.innerHTML = ''; out.append(el('p', 'warn', '⚠️ ' + e.message)) }
@@ -440,7 +636,7 @@ Samay (start) badhte kram mein, clips ek ke baad ek bina khaali gap ke. Har scen
     editBtn.disabled = true
     try {
       const txt = await geminiText(`DUNIYA: ${JSON.stringify(worldJSON())}\nABHI KE CLIPS: ${JSON.stringify(stripRuntime(project).clips)}\nBADLAV: ${edit.value}\nSirf badle hue clips ka JSON do: {"clips":[...poori nayi list...]}. Sirf maujood codes use karo.`)
-      const clips = JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || []
+      const clips = repairPlan(JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || []).clips
       const errs = validatePlan(clips); if (errs.length) throw new Error(errs.join(', '))
       pushUndo(); project.clips = clips.map(c => ({ id: uid('cl'), dur: 4, ...c })); changed(false); mode = 'scene'; show('editor'); toast('✅ Badlav ho gaya')
     } catch (e) { toast('⚠️ ' + e.message, 6000) }
@@ -527,7 +723,7 @@ Sirf JSON: {"houses":[{"type":"house","x":-40,"z":-20}],"characters":[{"preset":
   const jsonCopy = el('button', '', '📋 JSON Copy Karo')
   jsonCopy.onclick = async () => { jsonBox.value = JSON.stringify(stripRuntime(project)); try { await navigator.clipboard.writeText(jsonBox.value); toast('📋 Copy ho gaya') } catch { jsonBox.select(); toast('Copy ke liye lamba dabao') } }
   aiJson.append(el('h3', '', '🤖 AI / Muse ke liye — Project JSON'), el('p', '', '<small>Insaan bhi, AI bhi: poora project ek JSON hai (codes C01/H01, clips, camera). JSON badal kar lagao, ya copy karke Muse ko do. Format README mein samjhaya hai.</small>'), jsonBox, jsonShow, jsonCopy, jsonLoad)
-  s.append(el('label', '', '📜 Script (kahani ke shabd)'), script, el('label', '', '🎬 Prompt (kaise dikhana hai)'), promptBox, worldBtn, btn, out, partsBox, sumBox, aiJson, el('h3', '', '✏️ Chhota badlav'), edit, editBtn)
+  s.append(mapCard, el('label', '', '📜 Script / Kahani (kahani yahan dalo)'), script, el('label', '', '🎬 Prompt (chalna-bolna, khada hona, kitne character)'), promptBox, worldBtn, btn, out, partsBox, sumBox, aiJson, el('h3', '', '✏️ Chhota badlav'), edit, editBtn)
 }
 
 // ---------- Backup ZIP (API key kabhi nahi) ----------
@@ -738,24 +934,27 @@ window.BlockyStory = {
   setCamera: cl => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: playT, dur: 6, ...cl }); changed() },
   exportVideo: opts => exportVideo(opts || {}),
   catalog: () => worldJSON().catalog,
-  templates: () => ['demo', 'mohalla', 'school', 'horror', 'shehar', ...Object.keys(READY)],
+  templates: () => ['demo', 'final', 'final-medium', 'final-chhota', 'mohalla', 'school', 'horror', 'shehar', ...Object.keys(READY)],
+  registry: () => placeRegistry(), repairPlan, chooseMapSize, mentionedPlaces,
   loadTemplate: k => openProject(templateProject(k), { noFullscreen: true })
 }
 // ---------- Boot + test hooks ----------
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !navigator.serviceWorker.controller) navigator.serviceWorker.register('sw.js').catch(() => {})
 window.__BVS = { capability: () => capability, checkCapability,
   seek, exportVideo, makeBackupZip, getProject: () => stripRuntime(project), places: () => [...built.places.keys()],
-  loadDemo: () => openProject(demoProject()), totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '' }),
+  loadDemo: () => openProject(demoProject()), loadTemplate: k => openProject(templateProject(k), { noFullscreen: true }), registry: () => placeRegistry(), repairPlan, chooseMapSize, totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '' }),
   setKeyForTest: k => { settings.apiKey = k },
   zipHasKey: async () => { const b = await makeBackupZip(); const z = await JSZip.loadAsync(b); const j = await z.file('kahani.json').async('string'); return settings.apiKey ? j.includes(settings.apiKey) : false },
   saveReload: async () => { await idb.put('projects', project.id, stripRuntime(project)); const back = await idb.get('projects', project.id); return back?.name === project.name && back.clips.length === project.clips.length }
 }
+
 const startScreen = params.get('screen')
 if (params.get('project')) {
   try { const raw = params.get('project'); const json = raw.trim().startsWith('{') ? raw : atob(raw); window.BlockyStory.loadProject(JSON.parse(json)) } catch (e) { console.warn('project URL load fail', e); show('home') }
 } else if (params.get('projectUrl')) {
   fetch(params.get('projectUrl')).then(r => r.json()).then(p => window.BlockyStory.loadProject(p)).catch(() => show('home'))
 } else
-if (params.get('demo') === '1' || startScreen === 'editor') { project = demoProject(); if (params.get('mode')) mode = params.get('mode'); show('editor') }
+if (params.get('template')) { project = templateProject(params.get('template')); syncCounters(project); if (params.get('mode')) mode = params.get('mode'); if (params.get('view') === 'top') camOrbit = { yaw: 0.55, pitch: 0.72, dist: 930, target: new THREE.Vector3(0, 0, -30) }; if (params.get('view') === 'street') camOrbit = { yaw: 0.35, pitch: 0.32, dist: 95, target: new THREE.Vector3(-40, 6, -10) }; if (params.get('view') === 'murti') camOrbit = { yaw: 0.32, pitch: 0.3, dist: 105, target: new THREE.Vector3(0, 20, -176) }; if (params.get('view') === 'mayor') camOrbit = { yaw: 0.38, pitch: 0.44, dist: 335, target: new THREE.Vector3(0, 8, -208) }; show(params.get('screen') === 'story' ? 'story' : 'editor') }
+else if (params.get('demo') === '1' || startScreen === 'editor') { project = demoProject(); if (params.get('mode')) mode = params.get('mode'); show('editor') }
 else if (startScreen) show(startScreen)
 else show('home')
