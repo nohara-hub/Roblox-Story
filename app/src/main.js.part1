@@ -49,6 +49,8 @@ let counter = { C: 0, H: 0, O: 0, P: 0 }
 const nextCode = p => p + String(++counter[p]).padStart(2, '0')
 function syncCounters(p) { counter = { C: 0, H: 0, O: 0, P: 0 }; for (const c of p.characters) counter.C = Math.max(counter.C, +c.code.slice(1) || 0); for (const h of p.houses) counter.H = Math.max(counter.H, +h.code.slice(1) || 0); for (const o of p.objects) counter.O = Math.max(counter.O, +o.code.slice(1) || 0); for (const x of p.places || []) counter.P = Math.max(counter.P, +x.code.slice(1) || 0) }
 const charDef = (preset, name, place, extra = {}) => ({ code: nextCode('C'), name, preset, seed: 3 + counter.C * 7, place, yaw: 0, voice: ['Puck', 'Kore', 'Charon', 'Aoede', 'Fenrir', 'Leda'][counter.C % 6], swabhav: '', look: {}, ...extra })
+// Mayor Sahab FIX character hai: design kabhi nahi badlega, kyunki Mayor Chowk ki murti usi ki lagi hai.
+const MAYOR_FIX = { preset: 'businessman', seed: 77, look: { skin: '#f2c9a1', topKind: 'suit', topColor: '#1f3a6e', pantsKind: 'plain', pantsColor: '#23283a', hairStyle: 'slick', hairColor: '#2a2a2e', face: 'happy', wear: [] }, design: 'Mayor Sahab FIX character: gehra neela suit, kaale slick baal, khush chehra. Chowk ki peetal murti isi character ki hai. AI iska naam/design/preset kabhi na badle, naya Mayor na banaye; kahani mein Mayor aaye to yahi fix character aayega.' }
 const houseDef = (type, x, z, turn = 0, seed = 5) => ({ code: nextCode('H'), type, seed, x, z, turn, scale: 1 })
 const objDef = (kind, x, z, extra = {}) => ({ code: nextCode('O'), kind, x, z, turn: 0, scale: 1, ...extra })
 
@@ -262,8 +264,8 @@ function finalTownProject(size = 'bada') {
   const log = size === 'chhota'
     ? [['kid', 'Chotu', 'khush, tez', 'H01'], ['mom', 'Mummy', 'pyaar wali', 'H01'], ['karen', 'Dukandaar Aunty', 'tez par nek', dukaan.code]]
     : [['kid', 'Chotu', 'khush, tez', 'H01'], ['mom', 'Mummy', 'pyaar wali', 'H01'], ['dad', 'Papa', 'mehnati', 'H01'], ['brother', 'Bhaiya', 'mazedaar', 'H02'], ['sister', 'Didi', 'samajhdaar', 'H02'], ['karen', 'Dukandaar Aunty', 'tez par nek', 'H03'], ['teacher', 'Teacher', 'pyaar wali', 'H04'],
-       ...(size === 'bada' ? [['doctor', 'Doctor Sahab', 'shaant', 'H05'], ['cop', 'Inspector', 'sakht par nek', 'H06'], ['chef', 'Chef', 'garv wala', 'H07'], ['nerd', 'Padhaku', 'shaant', 'H08'], ['grandma', 'Daadi', 'katha sunane wali', 'H10'], ['grandpa', 'Daada', 'anubhavi', 'H10'], ['farmer', 'Kisan Kaka', 'mehnati', 'H02'], ['gamer', 'Gamer Bhai', 'tez', 'H02'], ['dad', 'Mayor Sahab', 'shehar ke mukhiya', 'H11']] : [])]
-  for (const [preset, name, sw, home] of log) p.characters.push(charDef(preset, name, home + '-OUT', { swabhav: sw, home }))
+       ...(size === 'bada' ? [['doctor', 'Doctor Sahab', 'shaant', 'H05'], ['cop', 'Inspector', 'sakht par nek', 'H06'], ['chef', 'Chef', 'garv wala', 'H07'], ['nerd', 'Padhaku', 'shaant', 'H08'], ['grandma', 'Daadi', 'katha sunane wali', 'H10'], ['grandpa', 'Daada', 'anubhavi', 'H10'], ['farmer', 'Kisan Kaka', 'mehnati', 'H02'], ['gamer', 'Gamer Bhai', 'tez', 'H02'], ['businessman', 'Mayor Sahab', 'shehar ke mukhiya (FIX character, murti wala)', 'H11']] : [])]
+  for (const [preset, name, sw, home] of log) { const c = charDef(preset, name, home + '-OUT', { swabhav: sw, home }); if (name === 'Mayor Sahab') { c.preset = MAYOR_FIX.preset; c.seed = MAYOR_FIX.seed; c.look = { ...MAYOR_FIX.look }; c.fixed = true; c.design = MAYOR_FIX.design } p.characters.push(c) }
   p.ambient = { on: true, count: size === 'bada' ? 8 : size === 'medium' ? 6 : 4 }
   const a = p.characters[0], b = p.characters[1]
   p.clips = [
@@ -347,19 +349,15 @@ function makeObject(o) {
   else if (o.kind === 'flag') { box(0.6, 30, 0.6, '#e8e2d2', 0, 15, 0); box(11, 6.4, 0.4, o.color || '#e8574c', 5.8, 26.4, 0) }
   else if (o.kind === 'sign') { box(1, 12, 1, '#5a4632', -8, 6, 0); box(1, 12, 1, '#5a4632', 8, 6, 0); const c = document.createElement('canvas'); c.width = 512; c.height = 128; const x = c.getContext('2d'); x.fillStyle = o.bg || '#1c2a5a'; x.fillRect(0, 0, 512, 128); x.strokeStyle = '#ffd94a'; x.lineWidth = 8; x.strokeRect(6, 6, 500, 116); x.fillStyle = '#ffffff'; x.font = 'bold 44px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(o.text || 'TOWN HALL', 256, 66); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const board = new THREE.Mesh(new THREE.BoxGeometry(30, 7.5, 0.8), [M('#1c2a5a'), M('#1c2a5a'), M('#1c2a5a'), M('#1c2a5a'), new THREE.MeshStandardMaterial({ map: t }), M('#1c2a5a')]); board.position.y = 14; g.add(board) }
   else if (o.kind === 'roofCap') { box(o.w || 60, 2, o.d || 44, o.color || '#c2543a', 0, (o.y || 18) + 1, 0); const r = prismRoof((o.w || 60) - 14, (o.d || 44) - 10, o.h || 12, o.color || '#c2543a'); r.position.y = (o.y || 18) + 2; g.add(r) }
-  else if (o.kind === 'statue') { // Mayor chowk ki murti: character-ghar-code type ka blocky aadmi, peetal/bronze rang
-    box(15, 3, 15, '#cfd4dc', 0, 1.5, 0); box(10.5, 7, 10.5, '#9aa3ad', 0, 6.5, 0); box(12.5, 2, 12.5, '#cfd4dc', 0, 11, 0); box(7, 3.4, 0.5, '#6e5322', 0, 6.5, 5.4) // naam ki takhti
-    const B = '#a67c3d', BD = '#7d5a28', BL = '#c49a52' // bronze, gehra bronze, halka bronze
-    box(3.6, 1.6, 5.4, BD, -2.3, 12.8, 0.7); box(3.6, 1.6, 5.4, BD, 2.3, 12.8, 0.7) // joote
-    box(3.4, 8.4, 3.6, B, -2.3, 17.8, 0); box(3.4, 8.4, 3.6, B, 2.3, 17.8, 0) // taangein
-    box(9.2, 10.6, 5.2, B, 0, 27.2, 0); box(9.4, 1.8, 5.4, BD, 0, 22.6, 0) // dhad + kamarband
-    box(1.1, 1.1, 0.4, BL, 0, 30.6, 2.7); box(1.1, 1.1, 0.4, BL, 0, 28.2, 2.7); box(1.1, 1.1, 0.4, BL, 0, 25.8, 2.7) // button
-    const a1 = box(3.1, 10.6, 3.1, B, -7.4, 27.6, 0); a1.rotation.z = 0.28; box(3.3, 3.3, 3.3, BL, -8.9, 22.6, 0) // baaya haath neeche
-    const a2 = box(3.1, 10.6, 3.1, B, 8.2, 34.6, 0); a2.rotation.z = -2.55; box(3.3, 3.3, 3.3, BL, 12.6, 38.6, 0) // daaya haath utha hua
-    box(6.8, 6.8, 6.8, BL, 0, 36.2, 0) // chaukor sir
-    box(7.2, 2.2, 7.2, BD, 0, 40.2, 0); box(7.2, 3.4, 1.2, BD, 0, 38.2, -3) // baal
-    box(1, 1.4, 0.4, BD, -1.7, 36.8, 3.5); box(1, 1.4, 0.4, BD, 1.7, 36.8, 3.5) // aankhein
-    box(1, 1.8, 0.9, B, 0, 35.6, 3.7); box(2.6, 0.7, 0.4, BD, 0, 34.2, 3.5) // naak + munh
+  else if (o.kind === 'statue') { // Mayor chowk ki murti: repo (ast-roblox-shorts) ke asal blocky character Classic() se, peetal/bronze rang
+    box(15, 3, 15, '#cfd4dc', 0, 1.5, 0); box(10.5, 7, 10.5, '#9aa3ad', 0, 6.5, 0); box(12.5, 2, 12.5, '#cfd4dc', 0, 11, 0); box(7, 3.4, 0.5, '#6e5322', 0, 6.5, 5.4) // chabutra + naam ki takhti
+    try {
+      const murti = Classic({ name: 'Mayor Sahab', seed: MAYOR_FIX.seed, skin: '#c49a52', skinKeep: true, top: { kind: 'suit', color: '#a67c3d', inner: '#7d5a28' }, pants: { kind: 'plain', color: '#7d5a28' }, hair: { style: MAYOR_FIX.look.hairStyle, color: '#6e5322' } })
+      murti.setFace('happy'); murti.pose({ armR: [165, 15], armL: [6, 10], head: [-4, 0, 0] }) // ek haath utha hua
+      murti.root.scale.setScalar(5.4); murti.root.position.y = 12; murti.root.userData.person = false
+      murti.root.traverse(m => { if (m.isMesh) { m.castShadow = true; [].concat(m.material).forEach(mt => { if ('metalness' in mt) { mt.metalness = 0.55; mt.roughness = 0.42 } }) } })
+      g.add(murti.root)
+    } catch (e) { console.warn('murti Classic fail', e) }
   }
   else if (o.kind === 'car') { box(16, 3.6, 7.4, o.color || '#e8574c', 0, 2.8, 0); box(8.6, 3.4, 6.6, '#bfe3ff', -0.6, 6, 0); box(3.4, 3.4, 8, '#22242c', -5.4, 1.7, 0); box(3.4, 3.4, 8, '#22242c', 5.4, 1.7, 0) }
   else if (o.kind === 'road') { const L = o.len || 90, W = o.wid || 13; const m = box(L, 0.18, W, '#4a4f5a', 0, 0.02, 0); m.castShadow = false; for (let x = -L / 2 + 4; x <= L / 2 - 4; x += 8) box(4, 0.06, 0.7, '#f4f1e8', x, 0.14, 0).castShadow = false; box(L, 0.05, 0.5, '#e8e2d2', 0, 0.13, W / 2 - 0.6).castShadow = false; box(L, 0.05, 0.5, '#e8e2d2', 0, 0.13, -W / 2 + 0.6).castShadow = false }
@@ -916,3 +914,8 @@ function renderPanel() {
   addBtn('💬 Bolna', () => clipForm('dialogue'))
   addBtn('🎙️ Katha Sunao (Narrator)', () => clipForm('narration'))
   addBtn('💃 Action', () => clipForm('action'))
+  addBtn('🎥 Camera Fix 📌', () => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: +playT.toFixed(1), dur: 5, mode: 'fix', pos: camera.position.toArray().map(v => +v.toFixed(1)), look: (camera.userData.look || new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) }); changed(); toast('📌 Camera Fix ho gaya — video mein yahin se dikhega') })
+  addBtn('🎥 Camera Style', () => clipForm('camera'))
+  addBtn('🌙 Din/Raat/Baarish', () => clipForm('env'))
+  addBtn('🎁 Saman Haath Mein (Prop)', () => clipForm('prop'))
+  addBtn('📐 Angle Check Karo', () =>
