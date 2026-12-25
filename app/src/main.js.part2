@@ -1,39 +1,4 @@
-Pinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
-  })
-  const up = e => {
-    if (drag) {
-      const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
-      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
-      node.position.copy(from)
-      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
-      return
-    }
-    if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
-  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
-  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
-  const loop = now => {
-    requestAnimationFrame(loop)
-    if (screen !== 'editor') return
-    if (playing) {
-      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
-      playT += dt; playDialogueAudio(playT)
-      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
-      seek(playT)
-    } else lastNow = now
-    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
-    renderer.render(scene, camera)
-  }
-  requestAnimationFrame(loop)
-}
-function resizeRenderer(stage) {
-  if (!renderer || !stage.clientWidth) return
-  renderer.setSize(stage.clientWidth, stage.clientHeight)
-  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
-}
-function tapSelect(e) {
-  const r = renderer.domElement.getBoundingClientRect()
-  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
-  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
+onst hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
   const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
   if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
 }
@@ -360,15 +325,16 @@ async function settingsScreen(app) {
   const s = el('div', 'screen'); app.append(s)
   s.append(el('h2', '', '⚙️ Settings'))
   const key = el('input'); key.type = 'password'; key.value = settings.apiKey; key.placeholder = 'Gemini API key yahan daalo'
+  const orKey = el('input'); orKey.type = 'password'; orKey.value = settings.openRouterKey || ''; orKey.placeholder = 'OpenRouter API key yahan daalo'
   const storyM = el('input'); storyM.value = settings.storyModel
   const ttsM = el('input'); ttsM.value = settings.ttsModel
   const voice = selectOf(['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'].map(v => [v, '🎙️ ' + v]), settings.voice)
   const quality = selectOf([['low', '📱 Halki (A23 ke liye sahi)'], ['high', '✨ Bhaari / saaf (dheere chal sakta hai)']], settings.quality)
-  s.append(el('p', 'warn', '🔑 Awaaz aur AI kahani ke liye <b>apni Gemini chabi (API key)</b> chahiye. Chabi sirf is phone mein rehti hai — backup/video mein kabhi nahi jaati. Bina chabi ke bhi video banega, bas awaaz nahi hogi. Free chabi par limit hoti hai, zyada use par ruk sakti hai (429).'),
-    el('label', '', '🔑 Gemini API Key'), key, el('label', '', '✨ Kahani wala model'), storyM, el('label', '', '🎙️ Awaaz wala model'), ttsM,
+  s.append(el('p', 'warn', '🔑 AI kahani ke liye <b>Gemini ya OpenRouter, dono mein se ek chabi</b> bhi chalegi. Dono daal do to pehle Gemini try hoga, wo busy ho to OpenRouter ke free model chalenge. Awaaz ke liye Gemini chabi hi lagegi. Chabi sirf is phone/browser mein rehti hai — backup/video mein kabhi nahi jaati. Bina chabi ke bhi video banega, bas awaaz nahi hogi.'),
+    el('label', '', '🔑 Gemini API Key'), key, el('label', '', '🔑 OpenRouter API Key (Gemini busy ho to ye chalega)'), orKey, el('label', '', '✨ Kahani wala model (Gemini)'), storyM, el('label', '', '🎙️ Awaaz wala model'), ttsM,
     el('label', '', '🎙️ Katha sunane wale ki awaaz'), voice, el('label', '', 'Quality'), quality)
   const save = el('button', 'green big', '✅ Save Karo')
-  save.onclick = async () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); await saveSettings(true); toast(settings.apiKey ? '✅ Chabi save ho gayi — update ke baad bhi rahegi' : '✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25)); renderer.shadowMap.enabled = settings.quality === 'high' } }
+  save.onclick = async () => { Object.assign(settings, { apiKey: key.value.trim(), openRouterKey: orKey.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); await saveSettings(true); toast(settings.apiKey || settings.openRouterKey ? '✅ Chabi save ho gayi — update ke baad bhi rahegi' : '✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25)); renderer.shadowMap.enabled = settings.quality === 'high' } }
   s.append(save)
   const capBox = el('div', 'card'); capBox.id = 'capBox'; capBox.innerHTML = '<h3>📱 Is phone par video kaisa banega?</h3>' + capabilityHTML()
   s.append(capBox)
@@ -477,8 +443,44 @@ function worldJSON() {
   }
 }
 const ruk = ms => new Promise(r => setTimeout(r, ms))
+// AI kram: pehle Gemini, busy/error ho to OpenRouter free model, phir caller local fallback lega.
+// Sirf ek chabi ho to wahi chalegi. Chabi sirf isi phone/browser mein rehti hai.
+function aiSharedContext() {
+  // Dono AI (Gemini/OpenRouter) ko ek hi duniya ki jaankari: jo pehle se laga hai wahi
+  // dusre ko bhi mile, taaki busy hone par dusra wahi se aage kaam kare, dobara na banaye.
+  try {
+    return 'ABHI KI DUNIYA (pehle se laga hua — dobara mat banao, purana mat bigado, sirf aage ka kaam karo):\n' +
+      'ghar=' + JSON.stringify(project.houses.map(h => ({ code: h.code, type: h.type, label: h.label, x: h.x, z: h.z }))) + '\n' +
+      'character=' + JSON.stringify(project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, place: c.place, fixed: !!c.fixed }))) + '\n' +
+      'jagahRegistry=' + JSON.stringify(placeRegistry()) + '\n' +
+      'kahaniSummary=' + (project.summary || '') + '\n' +
+      'pichliBaat=' + JSON.stringify((project.aiChat || []).slice(-6)) + '\n' +
+      'Mayor Sahab FIX character hai, naya Mayor mat banao.\n\n'
+  } catch { return '' }
+}
 async function geminiText(prompt) {
-  if (!settings.apiKey) throw new Error('Pehle Settings mein apni Gemini chabi daalo 🔑')
+  if (!settings.apiKey && !settings.openRouterKey) throw new Error('Pehle Settings mein apni Gemini ya OpenRouter chabi daalo 🔑')
+  prompt = aiSharedContext() + prompt
+  let gemErr = null
+  if (settings.apiKey) { try { return await geminiOnlyText(prompt) } catch (e) { gemErr = e; if (!settings.openRouterKey) throw e } }
+  try { return await openRouterText(prompt) } catch (e) { throw gemErr ? new Error(gemErr.message + ' OpenRouter bhi nahi chala: ' + e.message) : e }
+}
+async function openRouterText(prompt) {
+  const models = ['openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-chat-v3-0324:free', 'google/gemini-2.0-flash-exp:free']
+  let lastErr = null
+  for (const model of models) {
+    try {
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings.openRouterKey },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt + '\nSirf JSON do, koi extra baat nahi.' }] })
+      })
+      if (r.ok) { const j = await r.json(); const t = j.choices?.[0]?.message?.content || ''; if (t) return t; lastErr = new Error('OpenRouter ne khali jawab diya') }
+      else { lastErr = new Error(r.status === 429 ? 'OpenRouter free limit abhi bhari hai (429)' : 'OpenRouter error ' + r.status); if ([401, 403].includes(r.status)) throw lastErr }
+    } catch (e) { if (/401|403/.test(e.message) && e.message.includes('OpenRouter error')) throw e; lastErr = e.message?.startsWith('OpenRouter') ? e : new Error('Internet/OpenRouter se jawab nahi aaya, dobara try karo') }
+  }
+  throw lastErr || new Error('OpenRouter se jawab nahi aaya, thodi der baad dobara try karo')
+}
+async function geminiOnlyText(prompt) {
   // 503/429 (Gemini busy/limit) par khud ruk-ruk kar dobara try, phir halka model
   const models = [...new Set([settings.storyModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean))]
   let lastErr = null
@@ -639,7 +641,7 @@ function storyScreen(app) {
   const s = el('div', 'screen'); app.append(s)
   s.append(el('h2', '', '✨ Kahani AI (Gemini) — Script + Prompt'))
   s.append(el('p', 'warn', '🖐️ <b>Tum karo:</b> neeche kahani aur prompt likho, map chuno, plan dekho. 🤖 <b>AI karega:</b> scene banana, character khada karna, chalana-bulwana, camera aur awaaz. Plan pasand na aaye to khud shabd badlo ya scene hatao.'))
-  if (!settings.apiKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
+  if (!settings.apiKey && !settings.openRouterKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini ya OpenRouter chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
   const script = el('textarea'); script.rows = 6; script.value = pendingScript; script.placeholder = '📜 SCRIPT / KAHANI — kahani yahan dalo (Gemini shabd badlega nahi). Jagah ka naam likhoge to AI wahi jagah samjhega. Jaise:\nChotu ghar se dukaan gaya. Dukandaar Aunty boli, doodh khatm ho gaya. Phir wo school ki taraf bhaaga.'
   const promptBox = el('textarea'); promptBox.rows = 4; promptBox.value = pendingPrompt; promptBox.placeholder = '🎬 PROMPT — kis type se chalna-bolna hai, character kis jagah kab khada hoga, kis time kitne character honge. Jaise: Chotu ghar se dukaan paidal jaye, dukaan ke saamne ruke, Aunty andar khadi bole, camera paas se. Ek din mein sirf do thappad wala rule rakho.'
   const out = el('div')
@@ -824,7 +826,7 @@ Sirf JSON: {"houses":[{"type":"house","x":-40,"z":-20}],"characters":[{"preset":
 async function makeBackupZip() {
   const clean = stripRuntime(project)
   const json = JSON.stringify(clean, null, 1)
-  if (settings.apiKey && json.includes(settings.apiKey)) throw new Error('Chabi backup mein ja rahi thi — rok diya!')
+  if ((settings.apiKey && json.includes(settings.apiKey)) || (settings.openRouterKey && json.includes(settings.openRouterKey))) throw new Error('Chabi backup mein ja rahi thi — rok diya!')
   const zip = new JSZip(); zip.file('kahani.json', json)
   for (const cl of project.clips) if (cl.audioId) { const b = await idb.get('audio', cl.audioId).catch(() => null); if (b) zip.file('audio/' + cl.audioId + '.wav', b) }
   return zip.generateAsync({ type: 'blob' })
@@ -1036,9 +1038,9 @@ window.BlockyStory = {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !navigator.serviceWorker.controller) navigator.serviceWorker.register('sw.js').catch(() => {})
 window.__BVS = { capability: () => capability, checkCapability,
   seek, exportVideo, makeBackupZip, getProject: () => stripRuntime(project), places: () => [...built.places.keys()],
-  loadDemo: () => openProject(demoProject()), loadTemplate: k => openProject(templateProject(k), { noFullscreen: true }), registry: () => placeRegistry(), repairPlan, chooseMapSize, totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '' }),
+  loadDemo: () => openProject(demoProject()), loadTemplate: k => openProject(templateProject(k), { noFullscreen: true }), registry: () => placeRegistry(), repairPlan, chooseMapSize, totalDur, settings: () => ({ ...settings, apiKey: settings.apiKey ? '***' : '', openRouterKey: settings.openRouterKey ? '***' : '' }),
   setKeyForTest: k => { settings.apiKey = k },
-  zipHasKey: async () => { const b = await makeBackupZip(); const z = await JSZip.loadAsync(b); const j = await z.file('kahani.json').async('string'); return settings.apiKey ? j.includes(settings.apiKey) : false },
+  zipHasKey: async () => { const b = await makeBackupZip(); const z = await JSZip.loadAsync(b); const j = await z.file('kahani.json').async('string'); return (settings.apiKey && j.includes(settings.apiKey)) || (settings.openRouterKey && j.includes(settings.openRouterKey)) ? true : false },
   saveReload: async () => { await idb.put('projects', project.id, stripRuntime(project)); const back = await idb.get('projects', project.id); return back?.name === project.name && back.clips.length === project.clips.length }
 }
 

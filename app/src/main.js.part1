@@ -41,14 +41,14 @@ const idb = {
   all(s) { return new Promise((ok, no) => { const out = [], req = idb.db.transaction(s).objectStore(s).openCursor(); req.onsuccess = () => { const c = req.result; if (c) { out.push({ key: c.key, value: c.value }); c.continue() } else ok(out) }; req.onerror = () => no(req.error) }) }
 }
 await idb.open().catch(() => {})
-let settings = Object.assign({ apiKey: '', storyModel: 'gemini-3.8-flash', ttsModel: 'gemini-3.8-flash-tts', voice: 'Kore', quality: 'low', captions: true, aspect: '9:16', res: '720' }, await idb.get('settings', 'main').catch(() => null) || {})
+let settings = Object.assign({ apiKey: '', openRouterKey: '', storyModel: 'gemini-3.8-flash', ttsModel: 'gemini-3.8-flash-tts', voice: 'Kore', quality: 'low', captions: true, aspect: '9:16', res: '720' }, await idb.get('settings', 'main').catch(() => null) || {})
 // Chabi do jagah pakki: IndexedDB + localStorage mirror. Loader update sirf Cache Storage
 // saaf karta hai, lekin IDB save adhoora reh jaye ya purana tab overwrite kar de to
 // localStorage wali copy se chabi wapas aa jati hai. Dono sirf isi phone/browser mein.
-try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (ls && ls.apiKey && !settings.apiKey) settings = Object.assign(settings, ls) } catch {}
-const saveSettings = async (allowClear = false) => { if (!allowClear && !settings.apiKey) { try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (ls?.apiKey) settings.apiKey = ls.apiKey } catch {} } try { localStorage.setItem('blocky-settings', JSON.stringify(settings)) } catch {}; await idb.put('settings', 'main', settings).catch(() => {}) }
+try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (ls && ((ls.apiKey && !settings.apiKey) || (ls.openRouterKey && !settings.openRouterKey))) settings = Object.assign(settings, ls) } catch {}
+const saveSettings = async (allowClear = false) => { if (!allowClear) { try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (!settings.apiKey && ls?.apiKey) settings.apiKey = ls.apiKey; if (!settings.openRouterKey && ls?.openRouterKey) settings.openRouterKey = ls.openRouterKey } catch {} } try { localStorage.setItem('blocky-settings', JSON.stringify(settings)) } catch {}; await idb.put('settings', 'main', settings).catch(() => {}) }
 try { navigator.storage?.persist?.() } catch {}
-if (settings.apiKey) saveSettings()
+if (settings.apiKey || settings.openRouterKey) saveSettings()
 
 // ---------- Project model ----------
 let counter = { C: 0, H: 0, O: 0, P: 0 }
@@ -393,19 +393,19 @@ function aiChat() {
     inp.value = ''; project.aiChat.push({ who: 'tum', text }); draw(); send.disabled = true
     try {
       let w = null, reply = ''
-      if (settings.apiKey) {
+      if (settings.apiKey || settings.openRouterKey) {
         const prompt = `Tum 3D kahani duniya ke helper ho. ABHI KI DUNIYA (ye sab bacha rahega, kuch delete/badlo mat, sirf NAYA jodo):\nghar=${JSON.stringify(project.houses.map(h => ({ code: h.code, type: h.type, label: h.label, x: h.x, z: h.z })))}\ncharacter=${JSON.stringify(project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, fixed: !!c.fixed })))}\nsaman=${JSON.stringify(project.objects.map(o => ({ kind: o.kind, x: o.x, z: o.z })))}\nUSER NE KAHA: ${text}\nNiyam: sirf utna jodo jitna kaha hai; poora prompt diya ho to poora banao. Naya ghar purane se kam se kam 64 door rakho. Mayor fix character hai, naya Mayor mat banao. Kahani mein naye log chahiye to addCharacters mein do.\nhouseTypes=${Object.keys(BUILDINGS).join(',')}\npresets=${CAST.join(',')}\nobjects=tree,road,lamp,box,hedge,patch\nSirf JSON: {"reply":"Hindi mein chhota jawab kya joda","addHouses":[{"type":"house","x":0,"z":-40,"scale":1,"label":""}],"addObjects":[{"kind":"tree","x":20,"z":10}],"addCharacters":[{"preset":"kid","name":"Chotu","swabhav":"khush","place":"H01-OUT"}]}`
         try {
           w = JSON.parse((await geminiText(prompt)).replace(/^```json?|```$/gm, '')); reply = w.reply || ''
         } catch (e) {
           w = localAiAdd(text)
           if (!w) throw new Error(e.message + ' — thodi der ruk kar phir wahi likh kar bhejo, tumhara purana kaam safe hai.')
-          reply = '⚠️ Gemini abhi busy hai, isliye bina AI ke local se jod diya. Badi baat ke liye thodi der baad phir try karna.'
+          reply = '⚠️ AI abhi busy hai (Gemini/OpenRouter dono), isliye bina AI ke local se jod diya. Badi baat ke liye thodi der baad phir try karna.'
         }
       } else {
         w = localAiAdd(text)
-        if (!w) throw new Error('Bina Gemini chabi ke main sirf ghar/dukaan/school/hospital/ped/sadak/lamp jod sakta hoon. Badi baat ke liye Settings mein apni chabi daalo 🔑')
-        reply = 'Bina chabi ke jod diya. Badi baat AI se karwani ho to Settings mein Gemini chabi daalo.'
+        if (!w) throw new Error('Bina AI chabi ke main sirf ghar/dukaan/school/hospital/ped/sadak/lamp jod sakta hoon. Badi baat ke liye Settings mein Gemini ya OpenRouter chabi daalo 🔑')
+        reply = 'Bina chabi ke jod diya. Badi baat AI se karwani ho to Settings mein Gemini ya OpenRouter chabi daalo.'
       }
       pushUndo(); const added = applyAiAdd(w); changed()
       project.aiChat.push({ who: 'ai', text: (reply ? reply + ' ' : '') + (added.length ? 'Joda: ' + added.join(', ') : 'Kuch naya nahi juda, phir se saaf likho.') })
@@ -881,7 +881,7 @@ function openProject(p, opts = {}) {
   show(wantStory ? 'story' : 'editor')
 }
 function pushUndo() { undoStack.push(JSON.stringify(stripRuntime(project))); if (undoStack.length > 40) undoStack.shift(); redoStack = [] }
-function stripRuntime(p) { const c = JSON.parse(JSON.stringify(p, (k, v) => k.startsWith('_') ? undefined : v)); delete c.apiKey; return c }
+function stripRuntime(p) { const c = JSON.parse(JSON.stringify(p, (k, v) => k.startsWith('_') ? undefined : v)); delete c.apiKey; delete c.openRouterKey; return c }
 let autosaveTimer
 function changed(rebuild = true) {
   project.updated = Date.now()
@@ -981,4 +981,39 @@ function initRenderer(stage) {
     const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY])
     if (drag) { const p = groundPoint(e); if (p) { drag.node.position.copy(drag.from).add(p.sub(drag.start)); moved = 99 } return }
     if (pts.size === 1) { const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; moved += Math.abs(dx) + Math.abs(dy); camOrbit.yaw -= dx * 0.008; camOrbit.pitch = Math.max(0.08, Math.min(1.35, camOrbit.pitch + dy * 0.006)); if (!playing) seek(playT) }
-    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (last
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (lastPinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
+  })
+  const up = e => {
+    if (drag) {
+      const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
+      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
+      node.position.copy(from)
+      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
+      return
+    }
+    if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
+  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
+  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
+  const loop = now => {
+    requestAnimationFrame(loop)
+    if (screen !== 'editor') return
+    if (playing) {
+      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
+      playT += dt; playDialogueAudio(playT)
+      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
+      seek(playT)
+    } else lastNow = now
+    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
+    renderer.render(scene, camera)
+  }
+  requestAnimationFrame(loop)
+}
+function resizeRenderer(stage) {
+  if (!renderer || !stage.clientWidth) return
+  renderer.setSize(stage.clientWidth, stage.clientHeight)
+  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
+}
+function tapSelect(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  c
