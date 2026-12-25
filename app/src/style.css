@@ -50,3 +50,10 @@ a.dl{display:block;background:#1faa59;color:#fff;text-align:center;padding:16px;
 }
 
 body.photo header,body.photo .toolbar,body.photo .sideBtns,body.photo .panel,body.photo .rotateHint{display:none!important}body.photo #app{display:block!important}body.photo #app:has(#stageWrap){grid-template-columns:1fr!important;grid-template-rows:1fr!important}body.photo #stageWrap{grid-area:1/1!important}body.photo #stageWrap{height:100vh!important}body.photo #stage{height:100vh!important}
+
+.sideBtns button.ghost{background:#141d47;color:#fff}
+header button.burger{font-size:24px;min-height:48px;padding:6px 14px;background:#ffb300;color:#221a00}
+.projLayer{position:fixed;inset:0;background:#000a;z-index:80;display:flex;justify-content:flex-end}
+.projBox{background:#141d47;width:min(430px,94vw);height:100%;overflow:auto;padding:14px;box-shadow:-6px 0 24px #000a}
+.projBox .grid{grid-template-columns:1fr 1fr}
+.webglFail{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#1c2650;color:#fff;text-align:center;padding:24px}

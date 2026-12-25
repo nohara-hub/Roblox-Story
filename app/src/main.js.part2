@@ -1,4 +1,70 @@
- {
+nd(node.position.z - from.z)
+      node.position.copy(from)
+      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
+      return
+    }
+    if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
+  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
+  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
+  const loop = now => {
+    requestAnimationFrame(loop)
+    if (screen !== 'editor') return
+    if (playing) {
+      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
+      playT += dt; playDialogueAudio(playT)
+      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
+      seek(playT)
+    } else lastNow = now
+    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
+    renderer.render(scene, camera)
+  }
+  requestAnimationFrame(loop)
+}
+function resizeRenderer(stage) {
+  if (!renderer || !stage.clientWidth) return
+  renderer.setSize(stage.clientWidth, stage.clientHeight)
+  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
+}
+function tapSelect(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
+  const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
+  if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
+}
+function updatePlayBtn() { const b = $('#playBtn'); if (b) b.textContent = playing ? '⏸️ Roko' : '▶️ Chalao' }
+const clipLabel = cl => {
+  const who = cl.char ? (charByCode(cl.char)?.name || cl.char) : ''
+  return { move: `🚶 ${who}: ${cl.from} → ${cl.to}`, action: `${ACTIONS[cl.action] || cl.action} ${who}`, dialogue: `💬 ${who}: “${cl.text}”`, camera: `🎥 Camera: ${{ fix: 'Fix 📌', follow: 'Peeche-peeche', close: 'Paas se', wide: 'Door se', orbit: 'Ghoomta' }[cl.mode] || cl.mode} ${who}`, prop: `🎁 ${who} ke paas: ${cl.prop}`, narration: `🎙️ Katha: “${cl.text}”`, env: `🌤️ Mausam: ${{ day: 'Din ☀️', sunset: 'Shaam 🌇', night: 'Raat 🌙', rain: 'Baarish 🌧️', horror: 'Darawni 👻' }[cl.env] || cl.env}` }[cl.type] || cl.type
+}
+function renderPanel() {
+  const panel = $('#panel'); if (!panel) return
+  panel.innerHTML = ''
+  if (mode === 'world') return worldPanel(panel)
+  // playback
+  const row = el('div', 'row')
+  const play = el('button', 'primary', playing ? '⏸️ Roko' : '▶️ Chalao'); play.id = 'playBtn'
+  play.onclick = () => { if (playT >= totalDur() - 0.05) playT = 0; playing = !playing; resetAudioCues(); updatePlayBtn() }
+  const restart = el('button', '', '⏮️ Shuru'); restart.onclick = () => { playT = 0; seek(0) }
+  const time = el('b', '', ''); time.id = 'timeLabel'; time.style.textAlign = 'center'
+  row.append(play, restart, time); panel.append(row)
+  const range = el('input'); range.type = 'range'; range.min = 0; range.max = totalDur(); range.step = 0.05; range.value = playT; range.id = 'seekRange'
+  range.oninput = () => seek(parseFloat(range.value)); panel.append(range)
+  const nameIn = el('input'); nameIn.value = project.name; nameIn.onchange = () => { project.name = nameIn.value; changed(false) }
+  panel.append(el('label', '', '🎬 Kahani ka naam'), nameIn)
+  // clip jodo
+  panel.append(el('h3', '', '➕ Scene mein jodo (abhi ke time par)'))
+  const g = el('div', 'grid')
+  const addBtn = (label, fn) => { const b = el('button', '', label); b.onclick = fn; g.append(b) }
+  addBtn('🚶 Chalna', () => clipForm('move'))
+  addBtn('💬 Bolna', () => clipForm('dialogue'))
+  addBtn('🎙️ Katha Sunao (Narrator)', () => clipForm('narration'))
+  addBtn('💃 Action', () => clipForm('action'))
+  addBtn('🎥 Camera Fix 📌', () => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: +playT.toFixed(1), dur: 5, mode: 'fix', pos: camera.position.toArray().map(v => +v.toFixed(1)), look: (camera.userData.look || new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) }); changed(); toast('📌 Camera Fix ho gaya — video mein yahin se dikhega') })
+  addBtn('🎥 Camera Style', () => clipForm('camera'))
+  addBtn('🌙 Din/Raat/Baarish', () => clipForm('env'))
+  addBtn('🎁 Saman Haath Mein (Prop)', () => clipForm('prop'))
+  addBtn('📐 Angle Check Karo', () => {
     const res = framingCheck(playT)
     const bad = res.filter(x => !x.inFrame || x.blocked)
     if (!bad.length) return toast('✅ Angle sahi hai — sab frame mein hain, chehra dikh raha hai', 5000)
@@ -297,7 +363,7 @@ async function settingsScreen(app) {
     el('label', '', '🔑 Gemini API Key'), key, el('label', '', '✨ Kahani wala model'), storyM, el('label', '', '🎙️ Awaaz wala model'), ttsM,
     el('label', '', '🎙️ Katha sunane wale ki awaaz'), voice, el('label', '', 'Quality'), quality)
   const save = el('button', 'green big', '✅ Save Karo')
-  save.onclick = () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); saveSettings(); toast('✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.5)); renderer.shadowMap.enabled = settings.quality === 'high' } }
+  save.onclick = () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); saveSettings(); toast('✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25)); renderer.shadowMap.enabled = settings.quality === 'high' } }
   s.append(save)
   const capBox = el('div', 'card'); capBox.id = 'capBox'; capBox.innerHTML = '<h3>📱 Is phone par video kaisa banega?</h3>' + capabilityHTML()
   s.append(capBox)
@@ -550,6 +616,7 @@ function storyScreen(app) {
   app.append(header(true))
   const s = el('div', 'screen'); app.append(s)
   s.append(el('h2', '', '✨ Kahani AI (Gemini) — Script + Prompt'))
+  s.append(el('p', 'warn', '🖐️ <b>Tum karo:</b> neeche kahani aur prompt likho, map chuno, plan dekho. 🤖 <b>AI karega:</b> scene banana, character khada karna, chalana-bulwana, camera aur awaaz. Plan pasand na aaye to khud shabd badlo ya scene hatao.'))
   if (!settings.apiKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
   const script = el('textarea'); script.rows = 6; script.value = pendingScript; script.placeholder = '📜 SCRIPT / KAHANI — kahani yahan dalo (Gemini shabd badlega nahi). Jagah ka naam likhoge to AI wahi jagah samjhega. Jaise:\nChotu ghar se dukaan gaya. Dukandaar Aunty boli, doodh khatm ho gaya. Phir wo school ki taraf bhaaga.'
   const promptBox = el('textarea'); promptBox.rows = 4; promptBox.value = pendingPrompt; promptBox.placeholder = '🎬 PROMPT — kis type se chalna-bolna hai, character kis jagah kab khada hoga, kis time kitne character honge. Jaise: Chotu ghar se dukaan paidal jaye, dukaan ke saamne ruke, Aunty andar khadi bole, camera paas se. Ek din mein sirf do thappad wala rule rakho.'
@@ -611,12 +678,14 @@ DUNIYA: ${JSON.stringify(worldJSON())}
 SCRIPT (kahani ke shabd — inhe BILKUL mat badlo, har line ko narration ya dialogue clip mein waisa ka waisa rakho): ${script.value || '(script nahi hai, prompt se kahani banao)'}
 PROMPT (kaise dikhana hai): ${promptBox.value || '(koi khaas hidayat nahi)'}
 Kaam: script ko 1-2 second ke chhote hisson mein baanto. Har hisse mein character ko sahi jagah par khada/bithao (move clip se wahan bhejo, phir dialogue/action), sahi jagah, action aur camera jodo. Camera aisa rakho ki bolne wale ka chehra frame mein saaf dikhe, deewar beech mein na aaye. Katha wali line = "narration" clip, character ki boli = "dialogue" clip.
-Sirf JSON do: {"clips":[{"type":"env|move|dialogue|narration|action|camera|prop","start":0,"dur":4,"char":"C01","place":"H03-OUT","cast":["C01","C06"],"stand":{"C01":"H03-OUT","C06":"H03-R1"},"from":"H01-OUT","to":"H03-OUT","text":"script ki line waisi ki waisi","face":"happy","bhaav":"khushi","action":"wave","mode":"follow","env":"day","prop":"crown","state":{"day":1,"held":null,"injury":""},"counter":{"name":"thappad","delta":1,"limit":2}}]}
+Kahani mein jitne character chahiye gin kar dekho: jo log duniya mein pehle se nahi hain, unhe "newCharacters" mein do (preset inhi mein se: ' + CAST.join(',') + '; Mayor fix hai, naya Mayor mat banao), aur clips mein unke naam ki jagah wahi naam likho, app code de dega. Sirf JSON do: {"newCharacters":[{"preset":"kid","name":"Naya Naam","swabhav":"khush","place":"H01-OUT"}],"clips":[{"type":"env|move|dialogue|narration|action|camera|prop","start":0,"dur":4,"char":"C01","place":"H03-OUT","cast":["C01","C06"],"stand":{"C01":"H03-OUT","C06":"H03-R1"},"from":"H01-OUT","to":"H03-OUT","text":"script ki line waisi ki waisi","face":"happy","bhaav":"khushi","action":"wave","mode":"follow","env":"day","prop":"crown","state":{"day":1,"held":null,"injury":""},"counter":{"name":"thappad","delta":1,"limit":2}}]}
 Samay (start) badhte kram mein, clips ek ke baad ek bina khaali gap ke. Har scene par camera clip do.`
       let clips = null
       for (let attempt = 0; attempt < 3; attempt++) {
         const txt = await geminiText(prompt)
-        const repaired = repairPlan(JSON.parse(txt.replace(/^```json?|```$/gm, '')).clips || [])
+        const parsed = JSON.parse(txt.replace(/^```json?|```$/gm, ''))
+        if (Array.isArray(parsed.newCharacters) && parsed.newCharacters.length) { pushUndo(); const addedC = applyAiAdd({ addCharacters: parsed.newCharacters }); if (addedC.length) { changed(false); rebuildWorld(); toast('👤 Kahani ke hisaab se naye character jude: ' + addedC.join(', '), 7000) } }
+        const repaired = repairPlan(parsed.clips || [])
         clips = repaired.clips; planNotes = repaired.notes; planState = repaired.finalState
         const errs = [...repaired.errors, ...validatePlan(clips)]
         if (!errs.length) break

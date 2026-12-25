@@ -266,7 +266,7 @@ function finalTownProject(size = 'bada') {
     : [['kid', 'Chotu', 'khush, tez', 'H01'], ['mom', 'Mummy', 'pyaar wali', 'H01'], ['dad', 'Papa', 'mehnati', 'H01'], ['brother', 'Bhaiya', 'mazedaar', 'H02'], ['sister', 'Didi', 'samajhdaar', 'H02'], ['karen', 'Dukandaar Aunty', 'tez par nek', 'H03'], ['teacher', 'Teacher', 'pyaar wali', 'H04'],
        ...(size === 'bada' ? [['doctor', 'Doctor Sahab', 'shaant', 'H05'], ['cop', 'Inspector', 'sakht par nek', 'H06'], ['chef', 'Chef', 'garv wala', 'H07'], ['nerd', 'Padhaku', 'shaant', 'H08'], ['grandma', 'Daadi', 'katha sunane wali', 'H10'], ['grandpa', 'Daada', 'anubhavi', 'H10'], ['farmer', 'Kisan Kaka', 'mehnati', 'H02'], ['gamer', 'Gamer Bhai', 'tez', 'H02'], ['businessman', 'Mayor Sahab', 'shehar ke mukhiya (FIX character, murti wala)', 'H11']] : [])]
   for (const [preset, name, sw, home] of log) { const c = charDef(preset, name, home + '-OUT', { swabhav: sw, home }); if (name === 'Mayor Sahab') { c.preset = MAYOR_FIX.preset; c.seed = MAYOR_FIX.seed; c.look = { ...MAYOR_FIX.look }; c.fixed = true; c.design = MAYOR_FIX.design } p.characters.push(c) }
-  p.ambient = { on: true, count: size === 'bada' ? 8 : size === 'medium' ? 6 : 4 }
+  p.ambient = { on: true, count: size === 'bada' ? 5 : size === 'medium' ? 4 : 3 }
   const a = p.characters[0], b = p.characters[1]
   p.clips = [
     { id: uid('cl'), type: 'env', start: 0, dur: 30, env: 'day' },
@@ -288,6 +288,121 @@ function newProject(format = 'short') {
   return p
 }
 
+function blankProject(name) { const p = baseProject(name || '⬜ Safed Panna — Khali Duniya'); p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 20, env: 'day' }]; return p }
+// ---------- Project layer: side corner ☰ menu ----------
+const PROJECT_CHOICES = [
+  ['🏙️ Final Shehar — sab taiyaar, Mayor + murti', () => openProject(finalTownProject('bada'), { story: true })],
+  ['🏘️ Final Mohalla', () => openProject(finalTownProject('medium'), { story: true })],
+  ['🏠 Final Chhoti Jagah (Ghar + Dukaan)', () => openProject(finalTownProject('chhota'), { story: true })],
+  ['🏫 School', () => openProject(templateProject('school'))],
+  ['🛒 Dukaan', () => openProject(templateProject('dukaan'))],
+  ['🏥 Hospital', () => openProject(templateProject('hospital'))],
+  ['🚓 Police Station', () => openProject(templateProject('police'))],
+  ['🌳 Park', () => openProject(templateProject('park'))],
+  ['☕ Cafe', () => openProject(templateProject('cafe'))],
+  ['📚 Library', () => openProject(templateProject('library'))],
+  ['🎬 Cinema', () => openProject(templateProject('cinema'))],
+  ['🌆 Poora Shehar (15 log)', () => openProject(templateProject('shehar'))],
+  ['⬜ Safed Panna — khali duniya, khud banao', name => openProject(blankProject(name), { mode: 'world' })],
+  ['📱 Nayi Short Kahani (9:16)', name => { const p = newProject('short'); if (name) p.name = name; openProject(p) }],
+  ['🖥️ Nayi Long Kahani (16:9)', name => { const p = newProject('long'); if (name) p.name = name; openProject(p) }]
+]
+async function projectLayer() {
+  document.querySelector('.projLayer')?.remove()
+  const ov = el('div', 'projLayer')
+  const box = el('div', 'projBox')
+  const head = el('div', 'row', '<h2 style="margin:0;flex:1">☰ Mere Project</h2>')
+  const close = el('button', 'red', '✖ Band'); close.onclick = () => ov.remove(); head.append(close); box.append(head)
+  box.append(el('h3', '', '➕ Naya Project — naam do, jagah chuno'), el('p', '', '<small>🖐️ Jagah chunna tumhara kaam hai. 🤖 Kahani dalne ke baad scene AI banayega. ⬜ Safed panne mein sab kuch khud banana padega.</small>'))
+  const nameIn = el('input'); nameIn.placeholder = 'Project ka naam (chaaho to khali chhodo)'; box.append(nameIn)
+  const g = el('div', 'grid')
+  for (const [label, fn] of PROJECT_CHOICES) { const b = el('button', '', label); b.onclick = () => { ov.remove(); fn(nameIn.value.trim()) }; g.append(b) }
+  box.append(g)
+  box.append(el('h3', '', '💾 Purane Save Project (neeche)'))
+  const saved = await idb.all('projects').catch(() => [])
+  if (!saved.length) box.append(el('p', '', 'Abhi koi save project nahi hai. Upar se naya banao, woh apne aap yahan save hota rahega.'))
+  for (const { key, value } of saved.sort((a, b) => (b.value.updated || 0) - (a.value.updated || 0))) {
+    const row = el('div', 'clip', `<b>${esc(value.name)}</b>`)
+    const o = el('button', 'green', '▶️ Kholo'); o.onclick = () => { ov.remove(); openProject(value) }
+    const d = el('button', 'red', '🗑️'); d.onclick = async () => { await idb.del('projects', key); projectLayer() }
+    row.append(o, d); box.append(row)
+  }
+  ov.append(box); ov.onclick = e => { if (e.target === ov) ov.remove() }
+  document.body.append(ov)
+}
+
+// ---------- AI chat: likho, duniya mein thoda-thoda jude (purana kabhi nahi udta) ----------
+function applyAiAdd(w) {
+  const added = []
+  syncCounters(project)
+  for (const h of w.addHouses || []) {
+    if (!BUILDINGS[h.type]) continue
+    const hd = houseDef(h.type, +h.x || 0, +h.z || 0, +h.turn || 0, 3 + project.houses.length * 4)
+    if (h.scale) hd.scale = Math.max(0.6, Math.min(2.2, +h.scale))
+    if (h.label) hd.label = String(h.label).slice(0, 40)
+    project.houses.push(hd); freeSpot(hd); added.push('🏠 ' + (hd.label || hd.type) + ' (' + hd.code + ')')
+  }
+  for (const o of w.addObjects || []) {
+    if (!['tree', 'road', 'lamp', 'box', 'hedge', 'patch'].includes(o.kind)) continue
+    const od = objDef(o.kind, +o.x || 0, +o.z || 0, o.label ? { label: String(o.label).slice(0, 40) } : {})
+    if (o.scale) od.scale = Math.max(0.5, Math.min(3, +o.scale))
+    project.objects.push(od); added.push('📦 ' + od.kind + ' (' + od.code + ')')
+  }
+  for (const c of w.addCharacters || []) {
+    if (!CAST.includes(c.preset) || /mayor/i.test(c.name || '')) continue
+    if (project.characters.some(x => x.name.toLowerCase() === String(c.name || '').toLowerCase())) continue
+    const place = built.places.has(c.place) ? c.place : (project.houses[0] ? project.houses[0].code + '-OUT' : 'P01')
+    const cd = charDef(c.preset, String(c.name || c.preset).slice(0, 30), place, { swabhav: c.swabhav || '' })
+    project.characters.push(cd); added.push('👤 ' + cd.name + ' (' + cd.code + ')')
+  }
+  return added
+}
+function localAiAdd(text) {
+  // bina chabi ke bhi chhoti baat samjhe: ghar/ped/sadak/lamp jodo, purana bacha rahe
+  const t = text.toLowerCase(), n = project.houses.length, x = (n % 3 - 1) * 70, z = -40 - Math.floor(n / 3) * 70
+  if (/dukaan|shop|kirana/.test(t)) return { addHouses: [{ type: 'store', x, z, label: 'Dukaan' }] }
+  if (/school/.test(t)) return { addHouses: [{ type: 'school', x, z, label: 'School' }] }
+  if (/hospital|aspataal/.test(t)) return { addHouses: [{ type: 'hospital', x, z, label: 'Hospital' }] }
+  if (/bada ghar|badi|mahal/.test(t)) return { addHouses: [{ type: 'house', x, z, scale: 1.6, label: 'Bada Ghar' }] }
+  if (/ghar|house|makaan/.test(t)) return { addHouses: [{ type: 'house', x, z }] }
+  if (/ped|tree/.test(t)) return { addObjects: [{ kind: 'tree', x: x + 24, z: z + 30 }] }
+  if (/sadak|road/.test(t)) return { addObjects: [{ kind: 'road', x: 0, z: z + 46 }] }
+  if (/lamp|batti/.test(t)) return { addObjects: [{ kind: 'lamp', x: x + 20, z: z + 34 }] }
+  return null
+}
+function aiChat() {
+  document.querySelector('.projLayer')?.remove()
+  const ov = el('div', 'projLayer'), box = el('div', 'projBox')
+  const head = el('div', 'row', '<h2 style="margin:0;flex:1">🤖 AI se Bolo</h2>')
+  const close = el('button', 'red', '✖ Band'); close.onclick = () => ov.remove(); head.append(close); box.append(head)
+  box.append(el('p', 'warn', '🖐️ <b>Tum likho</b> jo karwana hai — jaise "idhar ek ghar bana do", "bada ghar rakho", "school ke paas ped lagao". 🤖 <b>AI karega:</b> duniya mein wahi jodega, purani duniya bachi rahegi. Thoda-thoda likho to thoda-thoda judega, poora prompt ek baar do to poora ek baar mein banega.'))
+  const log = el('div'); box.append(log)
+  project.aiChat = project.aiChat || []
+  const draw = () => { log.innerHTML = project.aiChat.slice(-12).map(m => `<div class="clip"><b>${m.who === 'tum' ? '🧑 Tum' : '🤖 AI'}:</b>&nbsp;${esc(m.text)}</div>`).join('') }
+  draw()
+  const inp = el('textarea'); inp.rows = 3; inp.placeholder = 'AI ko likho: idhar ek ghar bana do…'; box.append(inp)
+  const send = el('button', 'primary big', '🤖 AI, ye kar do')
+  send.onclick = async () => {
+    const text = inp.value.trim(); if (!text) return
+    inp.value = ''; project.aiChat.push({ who: 'tum', text }); draw(); send.disabled = true
+    try {
+      let w = null, reply = ''
+      if (settings.apiKey) {
+        const prompt = `Tum 3D kahani duniya ke helper ho. ABHI KI DUNIYA (ye sab bacha rahega, kuch delete/badlo mat, sirf NAYA jodo):\nghar=${JSON.stringify(project.houses.map(h => ({ code: h.code, type: h.type, label: h.label, x: h.x, z: h.z })))}\ncharacter=${JSON.stringify(project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, fixed: !!c.fixed })))}\nsaman=${JSON.stringify(project.objects.map(o => ({ kind: o.kind, x: o.x, z: o.z })))}\nUSER NE KAHA: ${text}\nNiyam: sirf utna jodo jitna kaha hai; poora prompt diya ho to poora banao. Naya ghar purane se kam se kam 64 door rakho. Mayor fix character hai, naya Mayor mat banao. Kahani mein naye log chahiye to addCharacters mein do.\nhouseTypes=${Object.keys(BUILDINGS).join(',')}\npresets=${CAST.join(',')}\nobjects=tree,road,lamp,box,hedge,patch\nSirf JSON: {"reply":"Hindi mein chhota jawab kya joda","addHouses":[{"type":"house","x":0,"z":-40,"scale":1,"label":""}],"addObjects":[{"kind":"tree","x":20,"z":10}],"addCharacters":[{"preset":"kid","name":"Chotu","swabhav":"khush","place":"H01-OUT"}]}`
+        w = JSON.parse((await geminiText(prompt)).replace(/^```json?|```$/gm, '')); reply = w.reply || ''
+      } else {
+        w = localAiAdd(text)
+        if (!w) throw new Error('Bina Gemini chabi ke main sirf ghar/dukaan/school/hospital/ped/sadak/lamp jod sakta hoon. Badi baat ke liye Settings mein apni chabi daalo 🔑')
+        reply = 'Bina chabi ke jod diya. Badi baat AI se karwani ho to Settings mein Gemini chabi daalo.'
+      }
+      pushUndo(); const added = applyAiAdd(w); changed()
+      project.aiChat.push({ who: 'ai', text: (reply ? reply + ' ' : '') + (added.length ? 'Joda: ' + added.join(', ') : 'Kuch naya nahi juda, phir se saaf likho.') })
+    } catch (e) { project.aiChat.push({ who: 'ai', text: '⚠️ ' + e.message }) }
+    draw(); send.disabled = false
+  }
+  box.append(send); ov.append(box); ov.onclick = e => { if (e.target === ov) ov.remove() }
+  document.body.append(ov)
+}
 // ---------- State ----------
 let project = demoProject(), screen = 'home', mode = 'scene' // scene | world
 let renderer, scene, camera, worldGroup, sun, hemi, rainPts
@@ -689,7 +804,9 @@ function applyEnv(env, t) {
 // ---------- UI ----------
 const params = new URLSearchParams(location.search)
 function header(back) {
-  const h = el('header', '', `<span class="logo">🧱</span><h1>${APP_NAME}</h1>`)
+  const h = el('header', '')
+  const burger = el('button', 'ghost burger', '☰'); burger.title = 'Mere Project / Naya Project'; burger.onclick = projectLayer; h.append(burger)
+  h.insertAdjacentHTML('beforeend', `<span class="logo">🧱</span><h1>${APP_NAME}</h1>`)
   if (back) { const b = el('button', 'ghost', '⬅️ Wapas'); b.onclick = () => show('home'); h.append(b) }
   const s = el('button', 'ghost', '⚙️'); s.title = 'Settings'; s.onclick = () => show('settings'); h.append(s)
   return h
@@ -707,7 +824,8 @@ async function show(name) {
 async function homeScreen(app) {
   app.append(header(false))
   const s = el('div', 'screen')
-  s.innerHTML = `<p style="font-size:19px">🎬 Apni 3D kahani ka video banao — character chalenge, bolenge, ghar ke andar jayenge!</p>`
+  // NOTE: saare label Hinglish mein hain; baad mein English karna ho to yahi string badalni hain.
+  s.innerHTML = `<p style="font-size:19px">🎬 Apni 3D kahani ka video banao — character chalenge, bolenge, ghar ke andar jayenge!</p><p class="warn">🤖 <b>AI karega:</b> kahani se scene, chalna-bolna, camera, awaaz banana (Gemini chabi lagegi).<br>🖐️ <b>Khud karna padega:</b> kahani/prompt likhna, jagah chunna, plan dekhkar haan karna, video export/download dabana.</p>`
   const mk = (label, cls, fn) => { const b = el('button', 'big ' + cls, label); b.onclick = fn; s.append(b); return b }
   mk('▶️ Demo Kahani Dekho (1 tap)', 'primary', () => openProject(demoProject()))
   mk('🛠️ Khud Banao — haath se duniya + scene (AI madad bhi hai)', 'green', () => openProject(newProject('short'), { mode: 'world' }))
@@ -794,7 +912,9 @@ function editorScreen(app) {
   exp.onclick = () => { mode = 'scene'; panelHidden = false; show('editor'); setTimeout(() => $('#exportBtn')?.scrollIntoView({ behavior: 'smooth' }), 250) }
   const hide = el('button', 'ghost', panelHidden ? '⬆️ Panel' : '⬇️ Panel chhupao')
   hide.onclick = () => { panelHidden = !panelHidden; show('editor') }
-  side.append(prev, exp, hide)
+  const projBtn = el('button', '', '☰ Project'); projBtn.onclick = projectLayer
+  const aiBtn = el('button', 'primary', '🤖 AI se Bolo'); aiBtn.onclick = aiChat
+  side.append(projBtn, aiBtn, prev, exp, hide)
   const hint = el('div', 'rotateHint', '📱 Behtar dikhega agar phone ghuma kar <b>landscape (leta)</b> kar lo. <button class="ghost" onclick="this.parentElement.remove()">✖</button>')
   if (innerWidth >= innerHeight) hint.style.display = 'none'
   wrap.append(stage, cap, side, hint)
@@ -812,8 +932,10 @@ function menuClip(type) {
 }
 function initRenderer(stage) {
   if (renderer) { stage.append(renderer.domElement); resizeRenderer(stage); return }
-  renderer = new THREE.WebGLRenderer({ antialias: settings.quality === 'high', preserveDrawingBuffer: true })
-  renderer.setPixelRatio(params.get('photo') ? 1 : Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.5))
+  try { renderer = new THREE.WebGLRenderer({ antialias: settings.quality === 'high', preserveDrawingBuffer: true }) } catch (e) { renderer = null }
+  if (!renderer) { stage.innerHTML = '<div class="webglFail"><h2>⚠️ 3D screen nahi khuli</h2><p>Phone ka graphics (WebGL) abhi band hai ya browser purana hai. Page dobara kholo, ya Chrome update karo.</p><button class="primary" onclick="location.reload()">🔄 Dobara Koshish Karo</button></div>'; return }
+  renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); toast('⚠️ 3D screen band ho gayi, page dobara kholo') })
+  renderer.setPixelRatio(params.get('photo') ? 1 : Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25))
   renderer.shadowMap.enabled = settings.quality === 'high'
   stage.append(renderer.domElement)
   scene = new THREE.Scene(); scene.background = new THREE.Color('#87ceeb')
@@ -852,70 +974,4 @@ function initRenderer(stage) {
   const up = e => {
     if (drag) {
       const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
-      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
-      node.position.copy(from)
-      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
-      return
-    }
-    if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
-  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
-  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
-  const loop = now => {
-    requestAnimationFrame(loop)
-    if (screen !== 'editor') return
-    if (playing) {
-      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
-      playT += dt; playDialogueAudio(playT)
-      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
-      seek(playT)
-    } else lastNow = now
-    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
-    renderer.render(scene, camera)
-  }
-  requestAnimationFrame(loop)
-}
-function resizeRenderer(stage) {
-  if (!renderer || !stage.clientWidth) return
-  renderer.setSize(stage.clientWidth, stage.clientHeight)
-  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
-}
-function tapSelect(e) {
-  const r = renderer.domElement.getBoundingClientRect()
-  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
-  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
-  const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
-  if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
-}
-function updatePlayBtn() { const b = $('#playBtn'); if (b) b.textContent = playing ? '⏸️ Roko' : '▶️ Chalao' }
-const clipLabel = cl => {
-  const who = cl.char ? (charByCode(cl.char)?.name || cl.char) : ''
-  return { move: `🚶 ${who}: ${cl.from} → ${cl.to}`, action: `${ACTIONS[cl.action] || cl.action} ${who}`, dialogue: `💬 ${who}: “${cl.text}”`, camera: `🎥 Camera: ${{ fix: 'Fix 📌', follow: 'Peeche-peeche', close: 'Paas se', wide: 'Door se', orbit: 'Ghoomta' }[cl.mode] || cl.mode} ${who}`, prop: `🎁 ${who} ke paas: ${cl.prop}`, narration: `🎙️ Katha: “${cl.text}”`, env: `🌤️ Mausam: ${{ day: 'Din ☀️', sunset: 'Shaam 🌇', night: 'Raat 🌙', rain: 'Baarish 🌧️', horror: 'Darawni 👻' }[cl.env] || cl.env}` }[cl.type] || cl.type
-}
-function renderPanel() {
-  const panel = $('#panel'); if (!panel) return
-  panel.innerHTML = ''
-  if (mode === 'world') return worldPanel(panel)
-  // playback
-  const row = el('div', 'row')
-  const play = el('button', 'primary', playing ? '⏸️ Roko' : '▶️ Chalao'); play.id = 'playBtn'
-  play.onclick = () => { if (playT >= totalDur() - 0.05) playT = 0; playing = !playing; resetAudioCues(); updatePlayBtn() }
-  const restart = el('button', '', '⏮️ Shuru'); restart.onclick = () => { playT = 0; seek(0) }
-  const time = el('b', '', ''); time.id = 'timeLabel'; time.style.textAlign = 'center'
-  row.append(play, restart, time); panel.append(row)
-  const range = el('input'); range.type = 'range'; range.min = 0; range.max = totalDur(); range.step = 0.05; range.value = playT; range.id = 'seekRange'
-  range.oninput = () => seek(parseFloat(range.value)); panel.append(range)
-  const nameIn = el('input'); nameIn.value = project.name; nameIn.onchange = () => { project.name = nameIn.value; changed(false) }
-  panel.append(el('label', '', '🎬 Kahani ka naam'), nameIn)
-  // clip jodo
-  panel.append(el('h3', '', '➕ Scene mein jodo (abhi ke time par)'))
-  const g = el('div', 'grid')
-  const addBtn = (label, fn) => { const b = el('button', '', label); b.onclick = fn; g.append(b) }
-  addBtn('🚶 Chalna', () => clipForm('move'))
-  addBtn('💬 Bolna', () => clipForm('dialogue'))
-  addBtn('🎙️ Katha Sunao (Narrator)', () => clipForm('narration'))
-  addBtn('💃 Action', () => clipForm('action'))
-  addBtn('🎥 Camera Fix 📌', () => { pushUndo(); project.clips.push({ id: uid('cl'), type: 'camera', start: +playT.toFixed(1), dur: 5, mode: 'fix', pos: camera.position.toArray().map(v => +v.toFixed(1)), look: (camera.userData.look || new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) }); changed(); toast('📌 Camera Fix ho gaya — video mein yahin se dikhega') })
-  addBtn('🎥 Camera Style', () => clipForm('camera'))
-  addBtn('🌙 Din/Raat/Baarish', () => clipForm('env'))
-  addBtn('🎁 Saman Haath Mein (Prop)', () => clipForm('prop'))
-  addBtn('📐 Angle Check Karo', () =>
+      const dx = Math.round(node.position.x - from.x), dz = Math.rou
