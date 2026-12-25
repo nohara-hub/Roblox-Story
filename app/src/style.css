@@ -57,3 +57,8 @@ header button.burger{font-size:24px;min-height:48px;padding:6px 14px;background:
 .projBox{background:#141d47;width:min(430px,94vw);height:100%;overflow:auto;padding:14px;box-shadow:-6px 0 24px #000a}
 .projBox .grid{grid-template-columns:1fr 1fr}
 .webglFail{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#1c2650;color:#fff;text-align:center;padding:24px}
+
+/* Toolbar/side button upar ka board (TOWN HALL) na dhakein: side button neeche-dahine, toolbar patli */
+.toolbar{padding:4px 6px}.toolbar button{min-height:44px;padding:7px 10px}
+.sideBtns{top:auto;bottom:54px;right:8px}
+@media(orientation:landscape){.sideBtns{flex-wrap:wrap;justify-content:flex-end;max-width:70vw}}
