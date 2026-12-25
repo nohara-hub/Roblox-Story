@@ -530,7 +530,7 @@ function makeObject(o) {
       else if (o.kind === 'glb') toast('ℹ️ Is model mein animation nahi hai — saman (prop) ki tarah rakha hai')
     }).catch(() => toast('⚠️ Model load nahi hua'))
   }
-  g.position.set(o.x, 0, o.z); g.rotation.y = (o.turn || 0) * Math.PI / 180; g.scale.setScalar(o.scale || 1)
+  g.position.set(o.x, o.y || 0, o.z); g.rotation.y = (o.turn || 0) * Math.PI / 180; g.scale.setScalar(o.scale || 1)
   g.traverse(m => m.userData.sel = { kind: 'object', code: o.code })
   return g
 }
@@ -560,9 +560,9 @@ function rebuildWorld() {
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.32; ground.receiveShadow = true; worldGroup.add(ground)
   for (const h of project.houses) {
     let B
-    const key = [h.type, h.seed, h.x, h.z, h.turn || 0, h.scale || 1, h.code, settings.quality].join('|')
+    const key = [h.type, h.seed, h.x, h.y || 0, h.z, h.turn || 0, h.scale || 1, h.code, settings.quality].join('|')
     const heroHouse = !project.finalTown || ['Chotu ka Ghar', 'Dukaan', 'Mayor ka Ghar'].includes(h.label)
-    try { B = houseCache.get(key) || building({ type: h.type, seed: h.seed, at: [h.x, 0, h.z], turn: (h.turn || 0) * Math.PI / 180, ground: false, lite: !heroHouse, floors: heroHouse ? undefined : 1 }) }
+    try { B = houseCache.get(key) || building({ type: h.type, seed: h.seed, at: [h.x, h.y || 0, h.z], turn: (h.turn || 0) * Math.PI / 180, ground: false, lite: !heroHouse, floors: heroHouse ? undefined : 1 }) }
     catch (e) { console.warn('building fail', h.type, e); const r = indoor({ kind: 'living', at: [h.x, 0, h.z], seed: h.seed }); B = { root: r, rooms: [{ name: 'living room', kind: 'living', center: [h.x, 0, h.z] }], doors: [], route: () => [[h.x, 0, h.z + 18], [h.x, 0, h.z]], outside: [h.x, 0, h.z + 18] } }
     if (h.scale && h.scale !== 1) B.root.scale.setScalar(h.scale)
     houseCache.set(key, B); if (houseCache.size > 40) houseCache.delete(houseCache.keys().next().value)
@@ -743,11 +743,12 @@ function seek(t, forExport = false) {
   const camT = camera.userData.look || camOrbit.target
   for (const [code, B] of built.houses) { const h = project.houses.find(x => x.code === code); if (h) B.root.visible = Math.hypot(h.x - camT.x, h.z - camT.z) < 230 + camOrbit.dist }
   for (const [code, g] of built.objects) { const o = project.objects.find(x => x.code === code); if (o && o.kind !== 'road') g.visible = Math.hypot(o.x - camT.x, o.z - camT.z) - Math.max(o.len || 0, o.w || 0, o.d || 0) / 2 < 210 + camOrbit.dist }
-  // darwaze: paas character ho to khulein
+  // darwaze: sirf tab khulein jab kahani mein character chal kar andar-bahar ja raha ho (move clip chal raha ho)
+  const movingNow = new Set(clips.filter(c => c.type === 'move' && t >= c.start && t < c.start + c.dur).map(c => c.char))
   for (const B of built.houses.values()) for (const d of B.doors || []) {
     let near = 1e9
-    for (const ch of built.chars.values()) near = Math.min(near, Math.hypot(ch.root.position.x - d.pos[0], ch.root.position.z - d.pos[2]))
-    try { d.open(Math.max(0, Math.min(1, 1 - (near - 2.5) / 5))) } catch {}
+    for (const [code, ch] of built.chars) if (movingNow.has(code)) near = Math.min(near, Math.hypot(ch.root.position.x - d.pos[0], ch.root.position.z - d.pos[2]))
+    try { d.open(near < 9 ? Math.max(0, Math.min(1, 1 - (near - 2.5) / 5)) : 0) } catch {}
   }
   // camera
   const camClip = clips.filter(c => c.type === 'camera' && t >= c.start && t < c.start + c.dur).pop()
@@ -757,8 +758,26 @@ function seek(t, forExport = false) {
   else applyOrbitCam()
   // cutaway: sirf woh chhat/deewar hatao jo camera aur nazar ke beech mein hai
   const look = camera.userData.look || new THREE.Vector3()
+  // Camera deewar ke paar/andar na ghuse: nazar bahar ho aur camera ghar ke andar ho to bahar dhakelo
+  for (const [code, B] of built.houses) {
+    if (!B.root.visible) continue
+    if (!B._bounds) { B.root.updateWorldMatrix(true, true); B._bounds = new THREE.Box3().setFromObject(B.root) }
+    const bb = B._bounds
+    const lookIn = look.x > bb.min.x && look.x < bb.max.x && look.z > bb.min.z && look.z < bb.max.z
+    const camIn = camera.position.x > bb.min.x && camera.position.x < bb.max.x && camera.position.z > bb.min.z && camera.position.z < bb.max.z && camera.position.y < bb.max.y
+    if (camIn && !lookIn) {
+      const dxl = camera.position.x - bb.min.x, dxr = bb.max.x - camera.position.x, dzl = camera.position.z - bb.min.z, dzr = bb.max.z - camera.position.z
+      const m = Math.min(dxl, dxr, dzl, dzr)
+      if (m === dxl) camera.position.x = bb.min.x - 2; else if (m === dxr) camera.position.x = bb.max.x + 2
+      else if (m === dzl) camera.position.z = bb.min.z - 2; else camera.position.z = bb.max.z + 2
+      camera.lookAt(look)
+    }
+    B._lookIn = lookIn
+  }
   const seg = new THREE.Line3(camera.position.clone(), look.clone()), tmpP = new THREE.Vector3()
-  for (const { mesh } of built.cutMeshes) {
+  for (const { mesh, house } of built.cutMeshes) {
+    // Chhat/deewar sirf tab hatao jab nazar usi ghar ke andar ho — bahar se paas jaane par andar na dikhe
+    if (!built.houses.get(house)?._lookIn) { mesh.visible = true; continue }
     if (!mesh.userData._box) { mesh.updateWorldMatrix(true, false); mesh.userData._box = new THREE.Box3().setFromObject(mesh) }
     const b = mesh.userData._box, center = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3())
     seg.closestPointToPoint(center, true, tmpP)
@@ -1010,4 +1029,36 @@ function initRenderer(stage) {
       return
     }
     if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
-  dom.addEv
+  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
+  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
+  const loop = now => {
+    requestAnimationFrame(loop)
+    if (screen !== 'editor') return
+    if (playing) {
+      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
+      playT += dt; playDialogueAudio(playT)
+      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
+      seek(playT)
+    } else lastNow = now
+    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
+    renderer.render(scene, camera)
+  }
+  requestAnimationFrame(loop)
+}
+function resizeRenderer(stage) {
+  if (!renderer || !stage.clientWidth) return
+  renderer.setSize(stage.clientWidth, stage.clientHeight)
+  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
+}
+function tapSelect(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
+  const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
+  if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
+}
+function updatePlayBtn() { const b = $('#playBtn'); if (b) b.textContent = playing ? '⏸️ Roko' : '▶️ Chalao' }
+const clipLabel = cl => {
+  const who = cl.char ? (charByCode(cl.char)?.name || cl.char) : ''
+  return { scene: `🎬 Scene: ${cl.text || 'Naya scene'}`, move: `🚶 ${who}: ${cl.from} → ${cl.to}`, action: `${ACTIONS[cl.action] || cl.action} ${who}`, dialogue: `💬 ${who}: “${cl.text}”`, camera: `🎥 Camera: ${{ fix: 'Fix 📌', follow: 'Peeche-peeche', close: 'Paas se', wide: 'Door se', orbit: 'Ghoomta' }[cl.mode] || cl.mode} ${who}`, prop: `🎁 ${who} ke paas: ${cl.prop}`, narration: `🎙️ Katha: “${cl.text}”`, env: `🌤️ Mausam: ${{ day: 'Din ☀️', sunset: 'Shaam 🌇', night: 'Raat 🌙', rain: 'Baarish 🌧️', horror: 'Darawni 👻' }[cl.env] || cl.env}` }[cl.type] || cl.type
+}

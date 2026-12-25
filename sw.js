@@ -1,7 +1,7 @@
 // Blocky Story loader service worker (v1)
 // Pehli baar site/part-00..36 (base64 zip ke hisse) download karke unzip karta hai,
 // saari app files Cache Storage mein daalta hai, phir app/* cache se serve karta hai.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const CACHE = 'blocky-story-' + VERSION;
 const PARTS = 37;
 const SCOPE = self.registration.scope; // e.g. https://nohara-hub.github.io/Roblox-Story/
