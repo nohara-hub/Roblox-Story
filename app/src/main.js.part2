@@ -1,4 +1,28 @@
-onst hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
+entListener('pointerup', up); dom.addEventListener('pointercancel', up)
+  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
+  const loop = now => {
+    requestAnimationFrame(loop)
+    if (screen !== 'editor') return
+    if (playing) {
+      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
+      playT += dt; playDialogueAudio(playT)
+      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
+      seek(playT)
+    } else lastNow = now
+    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
+    renderer.render(scene, camera)
+  }
+  requestAnimationFrame(loop)
+}
+function resizeRenderer(stage) {
+  if (!renderer || !stage.clientWidth) return
+  renderer.setSize(stage.clientWidth, stage.clientHeight)
+  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
+}
+function tapSelect(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
   const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
   if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
 }
@@ -58,7 +82,7 @@ function renderPanel() {
     <select id="exRes"><option value="720">720p (tez)</option><option value="1080">1080p (saaf, par dheere — phone garam ho sakta hai ⚠️)</option><option value="360">360p (test)</option></select></div>
     <label><input type="checkbox" id="exHQ" checked style="width:auto"> ✨ High quality 1080p (shadow ke saath; phone atke to band karo)</label>
     <label><input type="checkbox" id="exCap" ${settings.captions ? 'checked' : ''} style="width:auto"> 💬 Neeche shabdon wala caption</label>
-    <p><small id="exNote"></small></p><p class="warn">⚠️ Video bante time <b>screen on rakho</b>, tab band ya background gaya to export ruk sakta hai. Long video ho to pehle part-wise banao, poora jodna baad mein.</p><progress id="exProg" value="0" max="1" style="display:none"></progress><div id="exOut"></div>`
+    <p><small id="exNote"></small></p><p class="warn">🌙 <b>Background ki sach baat:</b> video bante time app screen ko jaagta rakhega (khud band nahi hogi), kaam ki halat save rahegi aur ho jane par notification milegi. Lekin tum khud screen band kar do ya app band kar do to phone 3D banana rok sakta hai — website isey poori tarah background mein nahi chala sakti. Aisa ho jaye to project save milega, wapas aakar Video Banao phir dabana hoga. Long video ho to part-wise banao.</p><progress id="exProg" value="0" max="1" style="display:none"></progress><div id="exOut"></div>`
   const eb = el('button', 'primary big', '🎬 Video Banao'); eb.id = 'exportBtn'
   eb.onclick = async () => {
     settings.aspect = $('#exAspect').value; settings.res = $('#exRes').value; settings.captions = $('#exCap').checked; saveSettings()
@@ -67,7 +91,8 @@ function renderPanel() {
     eb.disabled = false
   }
   const cancel = el('button', 'red', '✋ Roko'); cancel.onclick = () => exportCancel = true
-  ex.append(eb, cancel); panel.append(ex)
+  const nb = el('button', 'ghost', '🔔 Ho jaye to khabar do'); nb.onclick = bgAskNotify
+  ex.append(eb, cancel, nb); panel.append(ex)
   $('#exAspect').value = project.format === 'long' ? '16:9' : settings.aspect; $('#exRes').value = settings.res
   $('#exNote').textContent = exportSupportNote()
   const bk = el('div', 'card'); bk.id = 'soundCard'; bk.append(el('h3', '', '🔊 Sound — Music / Backup'))
@@ -458,7 +483,8 @@ function aiSharedContext() {
       'Mayor Sahab FIX character hai, naya Mayor mat banao.\n\n'
   } catch { return '' }
 }
-async function geminiText(prompt) {
+async function geminiText(prompt) { bgStart('ai', 'AI kaam'); try { return await geminiTextInner(prompt) } catch (e) { bgDone(false, 'AI kaam ruk gaya: ' + e.message); throw e } finally { bgDone(true, 'AI kaam ho gaya') } }
+async function geminiTextInner(prompt) {
   if (!settings.apiKey && !settings.openRouterKey) throw new Error('Pehle Settings mein apni Gemini ya OpenRouter chabi daalo 🔑')
   prompt = aiSharedContext() + prompt
   let gemErr = null
@@ -640,7 +666,7 @@ function storyScreen(app) {
   app.append(header(true))
   const s = el('div', 'screen'); app.append(s)
   s.append(el('h2', '', '✨ Kahani AI (Gemini) — Script + Prompt'))
-  s.append(el('p', 'warn', '🖐️ <b>Tum karo:</b> neeche kahani aur prompt likho, map chuno, plan dekho. 🤖 <b>AI karega:</b> scene banana, character khada karna, chalana-bulwana, camera aur awaaz. Plan pasand na aaye to khud shabd badlo ya scene hatao.'))
+  s.append(el('p', 'warn', '🖐️ <b>Tum karo:</b> neeche kahani aur prompt likho, map chuno, plan dekho. 🤖 <b>AI karega:</b> scene banana, character khada karna, chalana-bulwana, camera aur awaaz. Plan pasand na aaye to khud shabd badlo ya scene hatao.<br>🌙 AI kaam chalte time doosri app khol sakte ho — jawab background mein aata rahega, ho jane par notification milegi. App poori band kar di to kaam ruk jayega, kahani/prompt save milenge.'))
   if (!settings.apiKey && !settings.openRouterKey) s.append(el('p', 'warn', '🔑 Pehle Settings mein apni Gemini ya OpenRouter chabi daalo. Bina chabi ke haath se scene banao — wo hamesha chalega.'))
   const script = el('textarea'); script.rows = 6; script.value = pendingScript; script.placeholder = '📜 SCRIPT / KAHANI — kahani yahan dalo (Gemini shabd badlega nahi). Jagah ka naam likhoge to AI wahi jagah samjhega. Jaise:\nChotu ghar se dukaan gaya. Dukandaar Aunty boli, doodh khatm ho gaya. Phir wo school ki taraf bhaaga.'
   const promptBox = el('textarea'); promptBox.rows = 4; promptBox.value = pendingPrompt; promptBox.placeholder = '🎬 PROMPT — kis type se chalna-bolna hai, character kis jagah kab khada hoga, kis time kitne character honge. Jaise: Chotu ghar se dukaan paidal jaye, dukaan ke saamne ruke, Aunty andar khadi bole, camera paas se. Ek din mein sirf do thappad wala rule rakho.'
@@ -892,10 +918,11 @@ function setHQ(on) {
 }
 async function exportVideo(opts = {}) {
   exportCancel = false
-  let wakeLock = null
-  try { wakeLock = await navigator.wakeLock?.request('screen') } catch {}
+  bgStart('export', 'Video bann raha hai'); bgProgress(0)
   if (opts.hq) setHQ(true)
-  try { return await exportVideoInner(opts) } finally { if (opts.hq) setHQ(false); try { await wakeLock?.release() } catch {} }
+  try { const r = await exportVideoInner(opts); bgProgress(1); bgDone(true, 'Video taiyaar hai — app kholkar download karo'); return r }
+  catch (e) { bgDone(false, 'Video ruk gaya: ' + e.message); throw e }
+  finally { if (opts.hq) setHQ(false) }
 }
 async function exportVideoInner(opts = {}) {
   const aspect = opts.aspect || settings.aspect, res = +(opts.res || settings.res)
@@ -949,9 +976,9 @@ async function exportMp4({ W, H, fps, dur, drawFrame, comp, prog }) {
     drawFrame(i / fps)
     const frame = new VideoFrame(comp, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) })
     venc.encode(frame, { keyFrame: i % (fps * 2) === 0 }); frame.close()
-    if (venc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 10))
+    if (venc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, document.hidden ? 50 : 10))
     if (prog) prog.value = (i / frames) * 0.9
-    if (i % 12 === 0) await new Promise(r => setTimeout(r, 0))
+    if (i % 30 === 0) { bgProgress((i / frames) * 0.9); await bgYield() }
   }
   await venc.flush(); venc.close()
   if (encErr) throw encErr
@@ -996,8 +1023,8 @@ async function exportWebm({ fps, dur, drawFrame, comp, prog }) {
     const tick = () => {
       if (exportCancel) return no(new Error('Tumne roka ✋'))
       const t = (performance.now() - t0) / 1000
-      drawFrame(Math.min(t, dur)); if (prog) prog.value = t / dur
-      if (t >= dur) ok(); else requestAnimationFrame(tick)
+      drawFrame(Math.min(t, dur)); if (prog) prog.value = t / dur; bgProgress(t / dur)
+      if (t >= dur) ok(); else setTimeout(tick, 1000 / fps)
     }; tick()
   }).catch(e => { rec.stop(); throw e })
   rec.stop(); await done
@@ -1054,3 +1081,4 @@ if (params.get('template')) { project = templateProject(params.get('template'));
 else if (params.get('demo') === '1' || startScreen === 'editor') { project = demoProject(); if (params.get('mode')) mode = params.get('mode'); show('editor') }
 else if (startScreen) show(startScreen)
 else show('home')
+try { const stale = JSON.parse(localStorage.getItem(BG_KEY) || 'null'); if (stale && !bgJob) { localStorage.removeItem(BG_KEY); setTimeout(() => toast('⚠️ Pichla kaam adhoora raha tha: ' + stale.label + ' (' + (stale.progress || 0) + '%) — project save hai, wahi se phir shuru karo', 9000), 800) } } catch {}
