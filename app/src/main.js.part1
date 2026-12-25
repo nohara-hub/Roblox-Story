@@ -297,9 +297,9 @@ function newProject(format = 'short') {
 function blankProject(name) { const p = baseProject(name || '⬜ Safed Panna — Khali Duniya'); p.clips = [{ id: uid('cl'), type: 'env', start: 0, dur: 20, env: 'day' }]; return p }
 // ---------- Project layer: side corner ☰ menu ----------
 const PROJECT_CHOICES = [
-  ['🏙️ Final Shehar — sab taiyaar, Mayor + murti', () => openProject(finalTownProject('bada'), { story: true })],
-  ['🏘️ Final Mohalla', () => openProject(finalTownProject('medium'), { story: true })],
-  ['🏠 Final Chhoti Jagah (Ghar + Dukaan)', () => openProject(finalTownProject('chhota'), { story: true })],
+  ['🏙️ Final Shehar — Kahani Dalo (AI scene banayega)', () => openProject(finalTownProject('bada'), { story: true })],
+  ['🏘️ Final Mohalla — Kahani Dalo', () => openProject(finalTownProject('medium'), { story: true })],
+  ['🏠 Final Chhoti Jagah — Kahani Dalo (Ghar + Dukaan)', () => openProject(finalTownProject('chhota'), { story: true })],
   ['🏫 School', () => openProject(templateProject('school'))],
   ['🛒 Dukaan', () => openProject(templateProject('dukaan'))],
   ['🏥 Hospital', () => openProject(templateProject('hospital'))],
@@ -417,6 +417,24 @@ function aiChat() {
 }
 // ---------- State ----------
 let project = demoProject(), screen = 'home', mode = 'scene' // scene | world
+// ---------- Background kaam: export/AI chale to screen jaage, halat save, khabar mile ----------
+// Sach ye hai: website phone ki screen band hone par GPU/3D render rok sakti hai —
+// browser isey poori tarah background mein chalane nahi deta. Jo ho sakta hai wo kiya:
+// Wake Lock (screen khud band nahi hogi), kaam ki halat save (wapas aane par pata chale),
+// ho jane par notification, AI fetch background mein chalta rahe, project autosave.
+let bgJob = null, bgWake = null, bgDepth = 0
+const BG_KEY = 'blocky-bgjob'
+const bgSave = () => { try { bgJob ? localStorage.setItem(BG_KEY, JSON.stringify(bgJob)) : localStorage.removeItem(BG_KEY) } catch {} }
+const bgYield = () => new Promise(r => { try { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0) } catch { setTimeout(r, 0) } })
+async function bgWakeOn() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && !bgWake) { bgWake = await navigator.wakeLock.request('screen'); bgWake.addEventListener?.('release', () => bgWake = null) } } catch {} }
+function bgNotify(title, body) { try { if (!('Notification' in window) || Notification.permission !== 'granted') return; const n = () => { try { new Notification(title, { body }) } catch {} }; if (navigator.serviceWorker?.getRegistration) navigator.serviceWorker.getRegistration().then(r => r ? r.showNotification(title, { body, icon: 'icon.svg' }) : n()).catch(n); else n() } catch {} }
+function bgAskNotify() { try { if (!('Notification' in window)) { toast('Is browser mein notification nahi hai'); return } if (Notification.permission === 'granted') { toast('🔔 Notification pehle se on hai — kaam ho jaye to khabar milegi'); return } Notification.requestPermission().then(p => toast(p === 'granted' ? '🔔 Notification on — kaam ho jaye to khabar milegi' : 'Notification band rakhi — kaam phir bhi chalega, khabar nahi milegi', 5000)).catch(() => {}) } catch {} }
+function bgStart(kind, label) { bgDepth++; if (bgJob) return bgJob; bgJob = { kind, label, state: 'chal raha hai', progress: 0, started: Date.now(), project: project?.name || '' }; bgSave(); bgWakeOn(); try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}) } catch {}; return bgJob }
+function bgProgress(p, state) { if (!bgJob) return; bgJob.progress = Math.max(0, Math.min(100, Math.round(p * 100))); if (state) bgJob.state = state; bgJob.updated = Date.now(); bgSave(); document.title = '⏳ ' + bgJob.label + ' ' + bgJob.progress + '% — ' + APP_NAME }
+function bgDone(ok, msg) { bgDepth = Math.max(0, bgDepth - 1); if (bgDepth > 0) return; const j = bgJob; bgJob = null; bgSave(); document.title = APP_NAME + ' — ' + APP_TAGLINE; try { bgWake?.release() } catch {}; bgWake = null; if (j && Date.now() - j.started > 4000) bgNotify(ok ? '✅ Kaam ho gaya' : '⚠️ Kaam ruk gaya', msg || j.label) }
+document.addEventListener('visibilitychange', () => { if (!bgJob) return; if (document.hidden) { bgJob.state = 'background mein hai'; bgSave() } else { bgWakeOn(); toast('▶️ Wapas aa gaye — ' + bgJob.label + ' abhi chal raha hai (' + bgJob.progress + '%)', 5000) } })
+window.addEventListener('pagehide', () => { if (bgJob) { bgJob.state = 'page band/minimize hua'; bgSave() } try { if (project) idb.put('projects', project.id, stripRuntime(project)) } catch {} })
+
 let renderer, scene, camera, worldGroup, sun, hemi, rainPts
 let built = { houses: new Map(), chars: new Map(), objects: new Map(), places: new Map(), cutMeshes: [], ambient: [] }
 let playT = 0, playing = false, lastNow = 0, selected = null, undoStack = [], redoStack = []
@@ -841,14 +859,14 @@ async function homeScreen(app) {
   const mk = (label, cls, fn) => { const b = el('button', 'big ' + cls, label); b.onclick = fn; s.append(b); return b }
   mk('▶️ Demo Kahani Dekho (1 tap)', 'primary', () => openProject(demoProject()))
   mk('🛠️ Khud Banao — haath se duniya + scene (AI madad bhi hai)', 'green', () => openProject(newProject('short'), { mode: 'world' }))
-  mk('🏙️ Final Shehar — Sab Taiyaar, Bas Kahani Dalo', 'primary', () => openProject(finalTownProject('bada'), { story: true }))
+  mk('🏙️ Final Shehar — Kahani Dalo (AI scene banayega)', 'primary', () => openProject(finalTownProject('bada'), { story: true }))
   mk('✨ AI se Banao — Script + Prompt do, Gemini banaye', 'primary', () => openProject(finalTownProject('medium'), { story: true }))
   mk('📱 Nayi Short Kahani (9:16 khada)', '', () => openProject(newProject('short')))
   mk('🖥️ Nayi Long Kahani (16:9 leta, part-wise)', '', () => openProject(newProject('long')))
-  s.append(el('h2', '', '🏠 Ready-made Jagah (sajayi hui)'))
+  s.append(el('h2', '', '🏠 Ready-made Jagah — dabate hi 3D editor khulega'))
   const g = el('div', 'grid')
-  for (const [k, label] of [['final', '🏙️ Final Shehar (sab taiyaar)'], ['final-medium', '🏘️ Final Mohalla'], ['final-chhota', '🏠 Final Chhoti Jagah'], ['mohalla', '🏘️ Mohalla'], ['ghar2', '🏡 Dusra Ghar'], ['school', '🏫 School'], ['dukaan', '🛒 Dukaan'], ['hospital', '🏥 Hospital'], ['police', '🚓 Police Station'], ['park', '🌳 Park'], ['cafe', '☕ Cafe'], ['library', '📚 Library'], ['cinema', '🎬 Cinema'], ['horror', '👻 Darawni Raat'], ['shehar', '🌆 Poora Shehar (15 log)']]) {
-    const b = el('button', '', label + '<br><small>Ready-made</small>'); b.onclick = () => openProject(templateProject(k)); g.append(b)
+  for (const [k, label] of [['final', '🏙️ Final Shehar — 3D Mein Kholo'], ['final-medium', '🏘️ Final Mohalla — 3D Mein Kholo'], ['final-chhota', '🏠 Final Chhoti Jagah — 3D Mein Kholo'], ['mohalla', '🏘️ Mohalla'], ['ghar2', '🏡 Dusra Ghar'], ['school', '🏫 School'], ['dukaan', '🛒 Dukaan'], ['hospital', '🏥 Hospital'], ['police', '🚓 Police Station'], ['park', '🌳 Park'], ['cafe', '☕ Cafe'], ['library', '📚 Library'], ['cinema', '🎬 Cinema'], ['horror', '👻 Darawni Raat'], ['shehar', '🌆 Poora Shehar (15 log)']]) {
+    const b = el('button', '', label + '<br><small>' + (k.startsWith('final') ? 'Seedha 3D editor — kahani baad mein ✨ Kahani AI se' : 'Ready-made') + '</small>'); b.onclick = () => openProject(templateProject(k)); g.append(b)
   }
   s.append(g)
   mk('📚 Library — Character / Ghar / Saman', '', () => show('library'))
@@ -992,28 +1010,4 @@ function initRenderer(stage) {
       return
     }
     if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
-  dom.addEventListener('pointerup', up); dom.addEventListener('pointercancel', up)
-  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
-  const loop = now => {
-    requestAnimationFrame(loop)
-    if (screen !== 'editor') return
-    if (playing) {
-      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
-      playT += dt; playDialogueAudio(playT)
-      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
-      seek(playT)
-    } else lastNow = now
-    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
-    renderer.render(scene, camera)
-  }
-  requestAnimationFrame(loop)
-}
-function resizeRenderer(stage) {
-  if (!renderer || !stage.clientWidth) return
-  renderer.setSize(stage.clientWidth, stage.clientHeight)
-  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
-}
-function tapSelect(e) {
-  const r = renderer.domElement.getBoundingClientRect()
-  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
-  c
+  dom.addEv
