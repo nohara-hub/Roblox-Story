@@ -34,7 +34,7 @@ function toast(msg, ms = 3500) { let t = $('#toast'); if (!t) { t = document.cre
 const idb = {
   db: null,
   open() { return new Promise((ok, no) => { const r = indexedDB.open('blocky-story', 1); r.onupgradeneeded = () => { for (const s of ['projects', 'settings', 'audio']) r.result.createObjectStore(s) }; r.onsuccess = () => { idb.db = r.result; ok() }; r.onerror = () => no(r.error) }) },
-  tx(store, mode, fn) { return new Promise((ok, no) => { const t = idb.db.transaction(store, mode), req = fn(t.objectStore(store)); req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error) }) },
+  tx(store, mode, fn) { return new Promise((ok, no) => { const t = idb.db.transaction(store, mode), req = fn(t.objectStore(store)); let out; req.onsuccess = () => { out = req.result; if (mode === 'readonly') ok(out) }; req.onerror = () => no(req.error); t.oncomplete = () => ok(out); t.onerror = () => no(t.error); t.onabort = () => no(t.error) }) },
   get: (s, k) => idb.tx(s, 'readonly', o => o.get(k)),
   put: (s, k, v) => idb.tx(s, 'readwrite', o => o.put(v, k)),
   del: (s, k) => idb.tx(s, 'readwrite', o => o.delete(k)),
@@ -42,7 +42,13 @@ const idb = {
 }
 await idb.open().catch(() => {})
 let settings = Object.assign({ apiKey: '', storyModel: 'gemini-3.8-flash', ttsModel: 'gemini-3.8-flash-tts', voice: 'Kore', quality: 'low', captions: true, aspect: '9:16', res: '720' }, await idb.get('settings', 'main').catch(() => null) || {})
-const saveSettings = () => idb.put('settings', 'main', settings).catch(() => {})
+// Chabi do jagah pakki: IndexedDB + localStorage mirror. Loader update sirf Cache Storage
+// saaf karta hai, lekin IDB save adhoora reh jaye ya purana tab overwrite kar de to
+// localStorage wali copy se chabi wapas aa jati hai. Dono sirf isi phone/browser mein.
+try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (ls && ls.apiKey && !settings.apiKey) settings = Object.assign(settings, ls) } catch {}
+const saveSettings = async (allowClear = false) => { if (!allowClear && !settings.apiKey) { try { const ls = JSON.parse(localStorage.getItem('blocky-settings') || 'null'); if (ls?.apiKey) settings.apiKey = ls.apiKey } catch {} } try { localStorage.setItem('blocky-settings', JSON.stringify(settings)) } catch {}; await idb.put('settings', 'main', settings).catch(() => {}) }
+try { navigator.storage?.persist?.() } catch {}
+if (settings.apiKey) saveSettings()
 
 // ---------- Project model ----------
 let counter = { C: 0, H: 0, O: 0, P: 0 }
@@ -975,11 +981,4 @@ function initRenderer(stage) {
     const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY])
     if (drag) { const p = groundPoint(e); if (p) { drag.node.position.copy(drag.from).add(p.sub(drag.start)); moved = 99 } return }
     if (pts.size === 1) { const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; moved += Math.abs(dx) + Math.abs(dy); camOrbit.yaw -= dx * 0.008; camOrbit.pitch = Math.max(0.08, Math.min(1.35, camOrbit.pitch + dy * 0.006)); if (!playing) seek(playT) }
-    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (lastPinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
-  })
-  const up = e => {
-    if (drag) {
-      const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
-      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
-      node.position.copy(from)
-      if (dx || dz) { pushUndo(); data.x += dx; data.
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (last
