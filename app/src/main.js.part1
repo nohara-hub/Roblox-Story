@@ -389,7 +389,13 @@ function aiChat() {
       let w = null, reply = ''
       if (settings.apiKey) {
         const prompt = `Tum 3D kahani duniya ke helper ho. ABHI KI DUNIYA (ye sab bacha rahega, kuch delete/badlo mat, sirf NAYA jodo):\nghar=${JSON.stringify(project.houses.map(h => ({ code: h.code, type: h.type, label: h.label, x: h.x, z: h.z })))}\ncharacter=${JSON.stringify(project.characters.map(c => ({ code: c.code, name: c.name, preset: c.preset, fixed: !!c.fixed })))}\nsaman=${JSON.stringify(project.objects.map(o => ({ kind: o.kind, x: o.x, z: o.z })))}\nUSER NE KAHA: ${text}\nNiyam: sirf utna jodo jitna kaha hai; poora prompt diya ho to poora banao. Naya ghar purane se kam se kam 64 door rakho. Mayor fix character hai, naya Mayor mat banao. Kahani mein naye log chahiye to addCharacters mein do.\nhouseTypes=${Object.keys(BUILDINGS).join(',')}\npresets=${CAST.join(',')}\nobjects=tree,road,lamp,box,hedge,patch\nSirf JSON: {"reply":"Hindi mein chhota jawab kya joda","addHouses":[{"type":"house","x":0,"z":-40,"scale":1,"label":""}],"addObjects":[{"kind":"tree","x":20,"z":10}],"addCharacters":[{"preset":"kid","name":"Chotu","swabhav":"khush","place":"H01-OUT"}]}`
-        w = JSON.parse((await geminiText(prompt)).replace(/^```json?|```$/gm, '')); reply = w.reply || ''
+        try {
+          w = JSON.parse((await geminiText(prompt)).replace(/^```json?|```$/gm, '')); reply = w.reply || ''
+        } catch (e) {
+          w = localAiAdd(text)
+          if (!w) throw new Error(e.message + ' — thodi der ruk kar phir wahi likh kar bhejo, tumhara purana kaam safe hai.')
+          reply = '⚠️ Gemini abhi busy hai, isliye bina AI ke local se jod diya. Badi baat ke liye thodi der baad phir try karna.'
+        }
       } else {
         w = localAiAdd(text)
         if (!w) throw new Error('Bina Gemini chabi ke main sirf ghar/dukaan/school/hospital/ped/sadak/lamp jod sakta hoon. Badi baat ke liye Settings mein apni chabi daalo 🔑')
@@ -974,4 +980,6 @@ function initRenderer(stage) {
   const up = e => {
     if (drag) {
       const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
-      const dx = Math.round(node.position.x - from.x), dz = Math.rou
+      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
+      node.position.copy(from)
+      if (dx || dz) { pushUndo(); data.x += dx; data.
