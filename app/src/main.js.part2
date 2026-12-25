@@ -1,6 +1,4 @@
-nd(node.position.z - from.z)
-      node.position.copy(from)
-      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
+z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
       return
     }
     if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
@@ -471,14 +469,31 @@ function worldJSON() {
     catalog: { presets: CAST, faces: CLASSIC_FACES, hairStyles: HAIR_STYLES, wearablesByCategory: WEAR, bodies: Object.keys(BODIES), bodyShapes: BODY_SHAPES, topKinds: TOP_KINDS, pantsKinds: PANTS_KINDS, houseTypes: Object.keys(BUILDINGS), roomKinds: roomKinds(), props: PROP_NAMES, emotes: EMOTE_NAMES, actions: Object.keys(ACTIONS), gestures: GESTURE_NAMES, loops: LOOP_NAMES, kitModels: Object.entries(KIT_INDEX).map(([id, m]) => ({ id, title: m.title, file: m.file.replace('/kits/', '') })) }
   }
 }
+const ruk = ms => new Promise(r => setTimeout(r, ms))
 async function geminiText(prompt) {
   if (!settings.apiKey) throw new Error('Pehle Settings mein apni Gemini chabi daalo 🔑')
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${settings.storyModel}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } })
-  })
-  if (!r.ok) throw new Error(r.status === 429 ? 'Limit khatm (429) — thodi der baad try karo' : 'Gemini error ' + r.status)
-  const j = await r.json(); return j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || ''
+  // 503/429 (Gemini busy/limit) par khud ruk-ruk kar dobara try, phir halka model
+  const models = [...new Set([settings.storyModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean))]
+  let lastErr = null
+  for (const model of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } })
+        })
+        if (r.ok) { const j = await r.json(); return j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '' }
+        lastErr = new Error(r.status === 429 ? 'Gemini ki limit abhi bhari hai (429)' : r.status === 503 ? 'Gemini abhi busy hai (503)' : 'Gemini error ' + r.status)
+        lastErr.status = r.status
+        if (![429, 500, 503].includes(r.status)) throw lastErr
+      } catch (e) {
+        if (e.status && ![429, 500, 503].includes(e.status)) throw e
+        lastErr = e.status ? e : new Error('Internet/Gemini se jawab nahi aaya, dobara try karo')
+      }
+      if (attempt < 2) await ruk(attempt === 0 ? 2500 : 6000)
+    }
+  }
+  throw lastErr || new Error('Gemini se jawab nahi aaya, thodi der baad dobara try karo')
 }
 function validatePlan(clips) {
   const errs = [], chars = new Set(project.characters.map(c => c.code)), places = new Set(built.places.keys())
@@ -693,7 +708,13 @@ Samay (start) badhte kram mein, clips ek ke baad ek bina khaali gap ke. Har scen
         prompt += `\nGALTIYAN theek karo: ${errs.join('; ')}. Sirf sahi JSON do, jagah registry ke naam/code hi use karo.`
       }
       planClips = clips; renderPlan()
-    } catch (e) { out.innerHTML = ''; out.append(el('p', 'warn', '⚠️ ' + e.message)) }
+    } catch (e) {
+      out.innerHTML = ''
+      out.append(el('p', 'warn', '⚠️ ' + e.message + ' — kahani aur prompt upar safe hain, purana scene bhi nahi bigda. Thodi der ruk kar dobara try karo.'))
+      const retry = el('button', 'primary big', '🔁 Dobara Try Karo')
+      retry.onclick = () => btn.onclick()
+      out.append(retry)
+    }
     btn.disabled = false
   }
   const edit = el('input'); edit.placeholder = 'Chhota badlav: jaise "scene 3 mein raat karo"'
