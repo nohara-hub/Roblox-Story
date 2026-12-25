@@ -1,36 +1,3 @@
-entListener('pointerup', up); dom.addEventListener('pointercancel', up)
-  dom.addEventListener('wheel', e => { camOrbit.dist = Math.max(12, Math.min(760, camOrbit.dist + e.deltaY * 0.05)); if (!playing) seek(playT) }, { passive: true })
-  const loop = now => {
-    requestAnimationFrame(loop)
-    if (screen !== 'editor') return
-    if (playing) {
-      const dt = Math.min(0.1, (now - lastNow) / 1000 || 0); lastNow = now
-      playT += dt; playDialogueAudio(playT)
-      if (playT >= totalDur()) { playT = totalDur(); playing = false; updatePlayBtn() }
-      seek(playT)
-    } else lastNow = now
-    for (const g of built.objects.values()) g.userData.mixer?.update(0.016)
-    renderer.render(scene, camera)
-  }
-  requestAnimationFrame(loop)
-}
-function resizeRenderer(stage) {
-  if (!renderer || !stage.clientWidth) return
-  renderer.setSize(stage.clientWidth, stage.clientHeight)
-  camera.aspect = stage.clientWidth / stage.clientHeight; camera.updateProjectionMatrix()
-}
-function tapSelect(e) {
-  const r = renderer.domElement.getBoundingClientRect()
-  const mouse = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
-  const hits = new THREE.Raycaster(); hits.setFromCamera(mouse, camera)
-  const found = hits.intersectObjects(worldGroup.children, true).find(h => h.object.userData.sel)
-  if (found) { selected = found.object.userData.sel; toast('Chuna: ' + selected.code); renderPanel() }
-}
-function updatePlayBtn() { const b = $('#playBtn'); if (b) b.textContent = playing ? '⏸️ Roko' : '▶️ Chalao' }
-const clipLabel = cl => {
-  const who = cl.char ? (charByCode(cl.char)?.name || cl.char) : ''
-  return { move: `🚶 ${who}: ${cl.from} → ${cl.to}`, action: `${ACTIONS[cl.action] || cl.action} ${who}`, dialogue: `💬 ${who}: “${cl.text}”`, camera: `🎥 Camera: ${{ fix: 'Fix 📌', follow: 'Peeche-peeche', close: 'Paas se', wide: 'Door se', orbit: 'Ghoomta' }[cl.mode] || cl.mode} ${who}`, prop: `🎁 ${who} ke paas: ${cl.prop}`, narration: `🎙️ Katha: “${cl.text}”`, env: `🌤️ Mausam: ${{ day: 'Din ☀️', sunset: 'Shaam 🌇', night: 'Raat 🌙', rain: 'Baarish 🌧️', horror: 'Darawni 👻' }[cl.env] || cl.env}` }[cl.type] || cl.type
-}
 function renderPanel() {
   const panel = $('#panel'); if (!panel) return
   panel.innerHTML = ''
@@ -67,6 +34,21 @@ function renderPanel() {
     if (sug) { pushUndo(); project.clips.push(sug); changed() }
   })
   panel.append(g)
+  // Scene list: ek tap mein scene badlo, agla scene banao — purana scene nahi bigdega
+  panel.append(el('h3', '', '🎬 Scene — chun kar badlo'))
+  const sceneMarks = [...project.clips].filter(c => c.type === 'scene').sort((a, b) => a.start - b.start)
+  const sceneStarts = sceneMarks.length ? sceneMarks.map((c, i) => ({ t: c.start, label: '🎬 ' + (i + 1) + '. ' + (c.text || 'Scene') + ' (' + c.start.toFixed(0) + 's)' }))
+    : [...new Set([...project.clips].filter(c => ['camera', 'env'].includes(c.type)).map(c => Math.round(c.start)))].sort((a, b) => a - b).map((t, i) => ({ t, label: '🎬 Scene ' + (i + 1) + ' (' + t + 's)' }))
+  const sg = el('div', 'grid')
+  for (const sc of sceneStarts) { const b = el('button', Math.abs(playT - sc.t) < 0.6 ? 'on' : '', sc.label); b.onclick = () => { playT = sc.t; seek(sc.t + 0.01); renderPanel(); toast(sc.label + ' par aa gaye — purana scene waisa hi hai') }; sg.append(b) }
+  const nextScene = el('button', 'green', '➕ Agla Scene (yahi se naya)')
+  nextScene.onclick = () => {
+    pushUndo(); const at = +totalDur().toFixed(1)
+    project.clips.push({ id: uid('cl'), type: 'scene', start: at, dur: 0.1, text: 'Scene ' + (sceneMarks.length + 2) })
+    playT = at; changed(false); renderPanel(); seek(at)
+    toast('🎬 Naya scene ' + at + 's se shuru — ab upar se Chalna/Bolna jodo, purana scene nahi bigdega', 7000)
+  }
+  sg.append(nextScene); panel.append(sg)
   const form = el('div'); form.id = 'clipForm'; panel.append(form)
   panel.append(el('h3', '', '🎞️ Timeline (samay ke hisaab se)'))
   for (const cl of [...project.clips].sort((a, b) => a.start - b.start)) {
@@ -204,7 +186,18 @@ function worldPanel(panel) {
     const target = selected.kind === 'house' ? project.houses.find(h => h.code === selected.code) : selected.kind === 'char' ? charByCode(selected.code) : project.objects.find(o => o.code === selected.code)
     if (target) {
       const c = el('div', 'card'); c.append(el('h3', '', '✏️ Chuna hua: ' + selected.code))
-      const mv = (dx, dz) => { pushUndo(); if (selected.kind === 'char') { const ch = built.chars.get(selected.code); const p = { code: nextCode('P'), label: target.name + ' ki jagah', x: Math.round(ch.root.position.x + dx), z: Math.round(ch.root.position.z + dz) }; project.places.push(p); target.place = p.code } else { target.x += dx; target.z += dz } changed() }
+      let step = 4
+      const mv = (dx, dz, dy = 0) => { pushUndo(); if (selected.kind === 'char') { const ch = built.chars.get(selected.code); const cur = project.places.find(p => p.code === target.place); if (cur && !built.places.get(cur.code)?.house) { cur.x = Math.round((cur.x ?? ch.root.position.x) + dx); cur.z = Math.round((cur.z ?? ch.root.position.z) + dz) } else { const p = { code: nextCode('P'), label: target.name + ' ki jagah', x: Math.round(ch.root.position.x + dx), z: Math.round(ch.root.position.z + dz) }; project.places.push(p); target.place = p.code } } else { target.x += dx; target.z += dz; if (dy) target.y = Math.max(0, (target.y || 0) + dy) } changed() }
+      const pad = el('div', 'card'); pad.append(el('h3', '', '🧭 Teer se hilao — ' + selected.code))
+      const stepRow = el('div', 'row')
+      for (const [v, l] of [[1, '🐜 Thoda'], [4, '🚶 Normal'], [12, '🏃 Zyada']]) { const b = el('button', v === 4 ? 'on' : '', l); b.onclick = () => { step = v; [...stepRow.children].forEach(x => x.classList.remove('on')); b.classList.add('on') }; stepRow.append(b) }
+      pad.append(stepRow)
+      const arrows = el('div', 'grid')
+      for (const [label, fn] of [['⬆️ Aage', () => mv(0, -step)], ['⬇️ Peeche', () => mv(0, step)], ['⬅️ Baayein', () => mv(-step, 0)], ['➡️ Daayein', () => mv(step, 0)], ['🔼 Upar uthao', () => mv(0, 0, step)], ['🔽 Neeche rakho', () => mv(0, 0, -step)], ['↺ Baayein ghumao', () => { pushUndo(); target.turn = ((target.turn || target.yaw || 0) + 345) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }], ['↻ Daayein ghumao', () => { pushUndo(); target.turn = ((target.turn || target.yaw || 0) + 15) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }]]) {
+        const b = el('button', 'big', label); b.style.minHeight = '56px'; b.style.fontSize = '19px'; b.onclick = fn; arrows.append(b)
+      }
+      pad.append(arrows, el('p', '', '<small>Har tap par chuni cheez utna hi hilegi. Ghar hilao to uske character/jagah code wahi rahenge.</small>'))
+      panel.append(pad)
       const grid = el('div', 'grid')
       for (const [label, fn] of [['⬅️', () => mv(-4, 0)], ['➡️', () => mv(4, 0)], ['⬆️ Aage', () => mv(0, -4)], ['⬇️ Peeche', () => mv(0, 4)],
         ['🔄 Ghumao', () => { pushUndo(); target.turn = ((target.turn || target.yaw || 0) + 45) % 360; if (selected.kind === 'char') target.yaw = target.turn; changed() }],
@@ -388,8 +381,39 @@ async function audioPeaks(blob) {
     return { peaks, dur: buf.duration }
   } catch { return { peaks: null, dur: 0 } }
 }
+async function freeHindiVoice(text) {
+  // Muft tareeka: Google Translate ki Hindi awaaz (chabi nahi chahiye). Kuch browser rok dein to null.
+  const parts = text.match(/.{1,170}(\s|$)/g) || [text]
+  const blobs = []
+  for (const part of parts) {
+    const r = await fetch('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q=' + encodeURIComponent(part.trim())).catch(() => null)
+    if (!r?.ok) return null
+    blobs.push(await r.blob())
+  }
+  return new Blob(blobs, { type: 'audio/mpeg' })
+}
+function phoneVoiceSpeak(text) {
+  try {
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'hi-IN'
+    const v = speechSynthesis.getVoices().find(x => x.lang?.startsWith('hi')); if (v) u.voice = v
+    u.rate = 0.95; speechSynthesis.speak(u); return true
+  } catch { return false }
+}
 async function makeVoice(cl, btn) {
-  if (!settings.apiKey) { toast('🔑 Awaaz ke liye Settings mein apni Gemini chabi daalo. Bina chabi video banega, awaaz nahi hogi.', 6000); return false }
+  if (!settings.apiKey) {
+    // Chabi na ho to pehle muft Hindi awaaz, phir phone ki apni awaaz (chalane par bolegi)
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Awaaz ban rahi hai…' }
+    const free = await freeHindiVoice(cl.text).catch(() => null)
+    if (btn) btn.disabled = false
+    if (free) {
+      const id = await hashStr('free-hi' + cl.text); await idb.put('audio', id, free); cl.audioId = id; cl.phoneVoice = false
+      const { peaks, dur } = await audioPeaks(free); cl._peaks = peaks; if (dur) cl.dur = Math.max(cl.dur, dur + 0.2)
+      changed(false); renderPanel(); toast('✅ Muft Hindi awaaz ban gayi — video mein bhi jayegi'); return true
+    }
+    cl.phoneVoice = true; changed(false); renderPanel()
+    toast('📱 Phone ki apni Hindi awaaz lagegi — ▶️ Chalao par bolegi. Sach baat: phone awaaz video file ke andar record nahi hoti, video mein caption aayega. Video ke andar awaaz ke liye Gemini chabi lagao.', 9000)
+    return true
+  }
   const who = cl.type === 'narration' ? null : charByCode(cl.char), voice = cl.voice || who?.voice || settings.voice
   const prompt = cl.type === 'narration'
     ? `Hindi katha sunane wale ki saaf, dheemi awaaz mein bolo: ${cl.text}`
@@ -399,13 +423,30 @@ async function makeVoice(cl, btn) {
   if (cached) { cl.audioId = id; const { peaks, dur } = await audioPeaks(cached); cl._peaks = peaks; if (dur) cl.dur = cl.type === 'narration' ? dur + 0.25 : Math.max(cl.dur, dur + 0.2); changed(false); renderPanel(); toast('🎙️ Awaaz mil gayi (save wali)'); return true }
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Awaaz ban rahi hai…' }
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${settings.ttsModel}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } })
-    })
-    if (!r.ok) throw new Error(r.status === 429 ? 'Limit khatm ho gayi (429) — thodi der baad phir try karo' : 'Gemini ne mana kiya (' + r.status + ') — chabi check karo')
-    const j = await r.json(), b64 = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData?.data
-    if (!b64) throw new Error('Awaaz nahi aayi — phir try karo')
+    let b64 = null, lastErr = null
+    for (const model of [...new Set([settings.ttsModel, 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'])]) {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } })
+        })
+        if (!r.ok) { lastErr = new Error(r.status === 429 ? 'Limit khatm (429)' : 'Gemini ne mana kiya (' + r.status + ')'); continue }
+        const j = await r.json(); b64 = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData?.data
+        if (b64) break
+      } catch (e) { lastErr = e }
+    }
+    if (!b64) {
+      // Gemini awaaz na bane to muft Hindi awaaz, phir phone awaaz — bina awaaz aakhri haal
+      const free = await freeHindiVoice(cl.text).catch(() => null)
+      if (free) {
+        const fid = await hashStr('free-hi' + cl.text); await idb.put('audio', fid, free); cl.audioId = fid; cl.phoneVoice = false
+        const { peaks, dur } = await audioPeaks(free); cl._peaks = peaks; if (dur) cl.dur = Math.max(cl.dur, dur + 0.2)
+        changed(false); renderPanel(); toast('✅ Gemini awaaz nahi bani, muft Hindi awaaz lag gayi — video mein jayegi'); return true
+      }
+      cl.phoneVoice = true; changed(false); renderPanel()
+      toast('📱 Gemini awaaz nahi bani (' + (lastErr?.message || 'error') + ') — phone ki Hindi awaaz ▶️ Chalao par bolegi, video mein caption aayega', 9000)
+      return true
+    }
     const pcm = Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer
     const wav = pcmToWav(pcm)
     await idb.put('audio', id, wav); cl.audioId = id
@@ -418,8 +459,9 @@ let audioCtx, playedCues = new Set()
 function resetAudioCues() { playedCues = new Set(project.clips.filter(c => c.type === 'dialogue' && c.start < playT - 0.1).map(c => c.id)) }
 async function playDialogueAudio(t) {
   for (const cl of project.clips) {
-    if (!['dialogue','narration'].includes(cl.type) || !cl.audioId || playedCues.has(cl.id) || t < cl.start || t > cl.start + 0.4) continue
+    if (!['dialogue','narration'].includes(cl.type) || playedCues.has(cl.id) || t < cl.start || t > cl.start + 0.4) continue
     playedCues.add(cl.id)
+    if (!cl.audioId) { if (cl.phoneVoice) phoneVoiceSpeak(cl.text); continue }
     const blob = await idb.get('audio', cl.audioId).catch(() => null); if (!blob) continue
     audioCtx ??= new AudioContext()
     const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer()).catch(() => null); if (!buf) continue
@@ -885,7 +927,7 @@ async function checkCapability() {
 }
 const capabilityHTML = () => !capability.checked ? '⏳ Phone ki taakat check ho rahi hai…' :
   (capability.mp4 ? '✅ <b>Is phone par MP4 banega</b> (H.264)' : '⚠️ <b>Is phone par MP4 nahi banega — WebM banega</b> (YouTube/Reels par chal jata hai)') +
-  '<br>' + (capability.aac ? '✅ Awaaz AAC mein MP4 ke andar jayegi' : 'ℹ️ AAC awaaz encoder nahi hai — MP4 bina awaaz ke ban sakta hai, WebM mein awaaz jayegi') +
+  '<br>' + (capability.aac ? '✅ Awaaz MP4 ke andar jayegi' : 'ℹ️ AAC encoder nahi hai — awaaz ke liye Opus MP4 ya WebM banega, bina awaaz nahi') +
   '<br><small>MediaRecorder: ' + (capability.recorder.join(', ') || 'nahi hai') + '</small>'
 checkCapability()
 function exportSupportNote() { return capability.checked ? capabilityHTML().replace(/<[^>]+>/g, '') : '⏳ Phone ki taakat check ho rahi hai…' }
@@ -918,6 +960,10 @@ function setHQ(on) {
 }
 async function exportVideo(opts = {}) {
   exportCancel = false
+  // Export se pehle har bolne wali line ki awaaz pakki karo
+  for (const cl of project.clips) if (['dialogue', 'narration'].includes(cl.type) && cl.text && !cl.audioId && !cl.phoneVoice) await makeVoice(cl).catch(() => {})
+  const phoneOnly = project.clips.filter(c => ['dialogue', 'narration'].includes(c.type) && c.phoneVoice && !c.audioId).length
+  if (phoneOnly) toast('⚠️ ' + phoneOnly + ' line phone awaaz par hain — wo video file ke andar record nahi hongi, caption aayega. Baaki awaaz video mein jayegi.', 8000)
   bgStart('export', 'Video bann raha hai'); bgProgress(0)
   if (opts.hq) setHQ(true)
   try { const r = await exportVideoInner(opts); bgProgress(1); bgDone(true, 'Video taiyaar hai — app kholkar download karo'); return r }
@@ -960,13 +1006,16 @@ async function exportVideoInner(opts = {}) {
 }
 async function exportMp4({ W, H, fps, dur, drawFrame, comp, prog }) {
   const { buffer: audioBuf, any } = await mixAudio(dur)
-  let audioConf = null
+  let audioConf = null, audioCodec = 'aac'
   if (any && 'AudioEncoder' in window) {
-    const c = { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 }
-    if ((await AudioEncoder.isConfigSupported(c).catch(() => null))?.supported) audioConf = c
+    for (const [codec, mux] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
+      const c = { codec, sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 }
+      if ((await AudioEncoder.isConfigSupported(c).catch(() => null))?.supported) { audioConf = c; audioCodec = mux; break }
+    }
   }
+  if (any && !audioConf) return exportWebm({ W, H, fps, dur, drawFrame, comp, prog }) // AAC/Opus na mile to WebM — awaaz ke saath, bina awaaz nahi
   const chunks = []
-  const muxer = new Muxer({ target: new StreamTarget({ chunked: true, onData: (data, position) => chunks.push({ data: data.slice(), position }) }), video: { codec: 'avc', width: W, height: H }, ...(audioConf ? { audio: { codec: 'aac', sampleRate: 44100, numberOfChannels: 2 } } : {}), fastStart: 'in-memory' })
+  const muxer = new Muxer({ target: new StreamTarget({ chunked: true, onData: (data, position) => chunks.push({ data: data.slice(), position }) }), video: { codec: 'avc', width: W, height: H }, ...(audioConf ? { audio: { codec: audioCodec, sampleRate: 44100, numberOfChannels: 2 } } : {}), fastStart: 'in-memory' })
   let encErr = null
   const venc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => encErr = e })
   venc.configure({ codec: 'avc1.640028', width: W, height: H, bitrate: Math.max(H, W) >= 1080 ? 11e6 : 6.5e6, framerate: fps })
@@ -997,7 +1046,7 @@ async function exportMp4({ W, H, fps, dur, drawFrame, comp, prog }) {
   muxer.finalize()
   if (prog) prog.value = 1
   chunks.sort((a, b) => a.position - b.position)
-  return { blob: new Blob(chunks.map(c => c.data), { type: 'video/mp4' }), kind: 'MP4', ext: 'mp4', driftSec: Math.abs(audioBuf.duration - dur), note: any && !audioConf ? 'ℹ️ Is browser mein AAC awaaz encoder nahi mila — video bina awaaz ke bana hai.' : '' }
+  return { blob: new Blob(chunks.map(c => c.data), { type: 'video/mp4' }), kind: 'MP4', ext: 'mp4', driftSec: Math.abs(audioBuf.duration - dur), note: any && audioConf ? '🔊 Awaaz video ke andar hai (' + audioCodec.toUpperCase() + ').' : '' }
 }
 async function exportWebm({ fps, dur, drawFrame, comp, prog }) {
   const mime = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m))
@@ -1039,7 +1088,7 @@ function validateProject(p) {
   if (errs.length) return errs
   for (const h of p.houses) if (!BUILDINGS[h.type]) errs.push('Galat ghar type: ' + h.type)
   for (const c of p.characters) if (!CAST.includes(c.preset)) errs.push('Galat character preset: ' + c.preset)
-  for (const cl of p.clips) if (!['move', 'dialogue', 'narration', 'action', 'camera', 'env', 'prop'].includes(cl.type)) errs.push('Galat clip type: ' + cl.type)
+  for (const cl of p.clips) if (!['move', 'dialogue', 'narration', 'action', 'camera', 'env', 'prop', 'scene'].includes(cl.type)) errs.push('Galat clip type: ' + cl.type)
   return errs
 }
 // ---------- Muse / AI ke liye API (browser console ya doosra AI use kare) ----------
