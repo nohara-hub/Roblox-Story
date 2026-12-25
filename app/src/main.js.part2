@@ -1,4 +1,11 @@
-z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
+Pinch) camOrbit.dist = Math.max(12, Math.min(160, camOrbit.dist * lastPinch / d)); lastPinch = d; if (!playing) seek(playT) }
+  })
+  const up = e => {
+    if (drag) {
+      const { node, data, from, house } = drag; drag = null; pts.delete(e.pointerId)
+      const dx = Math.round(node.position.x - from.x), dz = Math.round(node.position.z - from.z)
+      node.position.copy(from)
+      if (dx || dz) { pushUndo(); data.x += dx; data.z += dz; if (house && freeSpot(data)) toast('Jagah bhari thi, paas ki khaali jagah par rakha'); changed() }
       return
     }
     if (pts.size === 1 && moved < 8 && mode === 'world') tapSelect(e); pts.delete(e.pointerId); lastPinch = 0 }
@@ -361,7 +368,7 @@ async function settingsScreen(app) {
     el('label', '', '🔑 Gemini API Key'), key, el('label', '', '✨ Kahani wala model'), storyM, el('label', '', '🎙️ Awaaz wala model'), ttsM,
     el('label', '', '🎙️ Katha sunane wale ki awaaz'), voice, el('label', '', 'Quality'), quality)
   const save = el('button', 'green big', '✅ Save Karo')
-  save.onclick = () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); saveSettings(); toast('✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25)); renderer.shadowMap.enabled = settings.quality === 'high' } }
+  save.onclick = async () => { Object.assign(settings, { apiKey: key.value.trim(), storyModel: storyM.value.trim(), ttsModel: ttsM.value.trim(), voice: voice.value, quality: quality.value }); await saveSettings(true); toast(settings.apiKey ? '✅ Chabi save ho gayi — update ke baad bhi rahegi' : '✅ Save ho gaya'); if (renderer) { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'high' ? 1.75 : 1.25)); renderer.shadowMap.enabled = settings.quality === 'high' } }
   s.append(save)
   const capBox = el('div', 'card'); capBox.id = 'capBox'; capBox.innerHTML = '<h3>📱 Is phone par video kaisa banega?</h3>' + capabilityHTML()
   s.append(capBox)
